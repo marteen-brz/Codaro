@@ -1,0 +1,42 @@
+const { test } = require('node:test'), a = require('node:assert'), fs = require('fs'), path = require('path'), os = require('os');
+const { Store, safeName } = require('../src/store');
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'codaro-')), wait = ms => new Promise(r => setTimeout(r, ms));
+const note = (x = {}) => ({ title: 'A', body: 'b', tags: [], due: '', time: '', kind: 'deadline', done: false, repeat: '', rday: 0, remind: 0, pinned: false, tpl: false, lib: '', daily: '', folder: '', trashed: false, trashedAt: 0, created: 1000, updated: 2000, ...x });
+const get = (s, id) => { const { id: _, ...d } = s.all().notes.find(n => n.id === id); return d; };
+test('a note comes back exactly as it was', async () => {
+  const dir = tmp(), s = new Store(dir); await s.open(); const cases = {
+    n1: note({ title: 'Spec: "v1" / draft?', body: '\n# Hi\n\n---\nid: x\n---\n\nend\n\n', tags: ['a, b', 'c"d', 'ção'], due: '2027-01-02', time: '10:30', kind: 'event', remind: 10, repeat: 'weekly', rday: 3, pinned: true }),
+    n2: note({ title: '', body: '- [ ] first thing' }), n3: note({ title: 'T', tpl: true, lib: 'bug', daily: '*' }), n4: note({ title: 'Gone', trashed: true, trashedAt: 5000 }), n5: note({ title: '', body: '' }), n6: note({ title: 'CON' }), n7: note({ title: 'multi\\line "q" #tag', remind: -1, due: '2027-01-02' }) };
+  for (const [id, d] of Object.entries(cases)) await s.setNote(id, d); await s.close();
+  const t = new Store(dir); await t.open(); for (const [id, d] of Object.entries(cases)) a.deepStrictEqual(get(t, id), d, id); await t.close();
+  a.ok(fs.existsSync(path.join(dir, 'first thing.md'))); a.ok(fs.existsSync(path.join(dir, 'Templates/T.md'))); a.ok(fs.existsSync(path.join(dir, '.codaro/trash/Gone.md'))); a.ok(fs.existsSync(path.join(dir, '_CON.md')));
+});
+test('same names, renames, trash and restore', async () => {
+  const dir = tmp(), s = new Store(dir); await s.open(); await s.setNote('x1', note({ title: 'Log' })); await s.setNote('x2', note({ title: 'log' })); a.deepStrictEqual(fs.readdirSync(dir).filter(f => f.endsWith('.md')).sort(), ['Log.md', 'log 2.md']);
+  await s.setNote('x1', note({ title: 'New' })); await wait(1700); a.ok(fs.existsSync(path.join(dir, 'New.md'))); a.ok(!fs.existsSync(path.join(dir, 'Log.md')));
+  await s.setNote('x1', note({ title: 'New', trashed: true, trashedAt: 9 })); a.ok(!fs.existsSync(path.join(dir, 'New.md'))); await s.setNote('x1', note({ title: 'New' })); a.ok(fs.existsSync(path.join(dir, 'New.md')));
+  await s.delNote('x1'); a.ok(!fs.existsSync(path.join(dir, 'New.md'))); await s.close();
+});
+test('files from other programs', async () => {
+  const dir = tmp(); fs.mkdirSync(path.join(dir, 'sub')); fs.writeFileSync(path.join(dir, 'sub/Mine.md'), '---\naliases:\n  - x\ntags:\n  - one\n  - two words\ncssclass: wide\n---\n# Hello\r\ntext\n'); fs.writeFileSync(path.join(dir, 'Plain.md'), 'just text');
+  let last; const s = new Store(dir, x => last = x); await s.open(); const m = s.all().notes.find(n => n.title === 'Mine'); a.deepStrictEqual(m.tags, ['one', 'two words']); a.strictEqual(m.body, '# Hello\ntext'); a.strictEqual(fs.readFileSync(path.join(dir, 'Plain.md'), 'utf8'), 'just text');
+  const { id, ...d } = m; await s.setNote(id, { ...d, body: 'new' }); const txt = fs.readFileSync(path.join(dir, 'sub/Mine.md'), 'utf8'); a.match(txt, /aliases:\n {2}- x/); a.match(txt, /cssclass: wide/);
+  await wait(700); last = null; fs.writeFileSync(path.join(dir, 'Added.md'), 'x'); fs.writeFileSync(path.join(dir, 'Plain.md'), 'changed'); await wait(900); a.ok(last.notes.some(n => n.title === 'Added')); a.ok(last.notes.some(n => n.body === 'changed'));
+  fs.rmSync(path.join(dir, 'Added.md')); fs.writeFileSync(path.join(dir, 'sub/New.md'), 'y'); await wait(900); a.ok(!last.notes.some(n => n.title === 'Added')); a.ok(last.notes.some(n => n.title === 'New'));
+  await s.close();
+});
+test('a change made elsewhere is never lost', async () => {
+  const dir = tmp(), s = new Store(dir); await s.open(); await s.setNote('c1', note({ title: 'C', body: 'one' })); const f = path.join(dir, 'C.md');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('one', 'from another program')); await s.setNote('c1', note({ title: 'C', body: 'mine' })); await wait(900);
+  const all = s.all().notes.map(n => n.body).sort(); a.deepStrictEqual(all, ['from another program', 'mine']); a.strictEqual(get(s, 'c1').body, 'mine'); await s.close();
+});
+test('images, tags, versions, copies, bad ids', async () => {
+  const dir = tmp(), s = new Store(dir); await s.open(); const id = await s.putImage(new Uint8Array([1, 2]), 'image/png'); const body = `![p|50](asset:${id})`;
+  await s.setNote('i1', note({ title: 'I', body })); await s.setNote('i2', note({ title: 'J', body, tpl: true })); a.match(fs.readFileSync(path.join(dir, 'I.md'), 'utf8'), /\]\(images\//); a.match(fs.readFileSync(path.join(dir, 'Templates/J.md'), 'utf8'), /\]\(\.\.\/images\//);
+  await s.setNode('g1', { kind: 'tag', name: 'x' }); await s.setNode('meta', { kind: 'meta', seenAt: 1 }); await s.setVersion('v1', { note: 'i1', at: 1, body: 'o' }); fs.copyFileSync(path.join(dir, 'I.md'), path.join(dir, 'I copy.md')); await s.close();
+  const t = new Store(dir); await t.open(); a.strictEqual(get(t, 'i2').body, body); a.strictEqual(t.all().notes.length, 3); a.strictEqual(new Set(t.all().notes.map(n => n.id)).size, 3); a.strictEqual(t.all().tree.length, 2); a.strictEqual((await t.versions('i1')).length, 1); await t.delVersion('v1'); a.strictEqual((await t.versions()).length, 0);
+  a.throws(() => t.setNote('../x', note())); a.throws(() => t.delNote('a/b')); await t.close(); a.ok(safeName('á'.repeat(200)).length > 10);
+});
+test('a folder that disappears does not empty the notes', async () => {
+  const dir = tmp(), s = new Store(dir); await s.open(); await s.setNote('z1', note()); fs.renameSync(dir, dir + 'x'); let changed = false; s.onChange = () => changed = true; await wait(700); a.strictEqual(s.all().notes.length, 1); a.ok(!changed); await s.close();
+});

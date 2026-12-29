@@ -1,0 +1,28 @@
+{
+  "name": "codaro",
+  "productName": "Codaro",
+  "version": "0.1.0",
+  "description": "Notes for programmers and engineers, kept as Markdown files on your computer",
+  "homepage": "https://example.com/codaro",
+  "author": "Bryann",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "desktopName": "codaro.desktop",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --linux --x64 --arm64 --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "inter-ui": "4.1.1",
+    "katex": "0.16.22",
+    "mermaid": "11.17.2",
+    "pdf-lib": "1.17.1",
+    "prismjs": "1.30.0"
+  }
+}

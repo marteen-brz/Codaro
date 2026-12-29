@@ -1,0 +1,27 @@
+appId: app.codaro.Codaro
+productName: Codaro
+copyright: Codaro contributors, GPL-3.0
+directories: { output: dist, buildResources: build }
+files: [src/**, ui/**, build/icons/512x512.png, package.json, LICENSE, THIRD-PARTY.md]
+asar: true
+npmRebuild: false
+electronLanguages: [en-US, pt-BR, es, es-419]
+toolsets: { appimage: 1.0.3 }
+artifactName: ${productName}-${version}-${arch}.${ext}
+linux:
+  icon: build/icons
+  category: Office
+  executableName: codaro
+  maintainer: Codaro
+  vendor: Codaro
+  synopsis: Notes for programmers and engineers
+  target: [AppImage, deb, rpm, pacman]
+  desktop:
+    entry: { Name: Codaro, GenericName: Notes, Keywords: notes;markdown;code;, StartupWMClass: codaro, StartupNotify: 'true' }
+mac:
+  icon: build/icons/1024x1024.png
+  category: public.app-category.productivity
+  target: [{ target: dmg, arch: [x64, arm64] }]
+pacman:
+  depends: [gtk3, nss, alsa-lib, libxss, libxtst, libnotify, at-spi2-core, xdg-utils]
+publish: { provider: generic, url: 'https://example.com/codaro' }
