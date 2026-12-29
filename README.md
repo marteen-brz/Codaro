@@ -216,8 +216,8 @@ Single-letter shortcuts work when you aren't typing. The full list is in **Setti
 You need Git and [Node.js](https://nodejs.org) 22 or newer.
 
 ```sh
-git clone https://github.com/YOUR-USERNAME/codaro.git
-cd codaro
+git clone https://github.com/marteen-brz/Codaro.git
+cd Codaro
 npm install
 npm start
 ```
