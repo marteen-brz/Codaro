@@ -15,8 +15,8 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png">
-  <img src="docs/images/main-light.png" alt="A project note in Codaro, with a diagram, a checklist and links to other notes">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/main-dark.png">
+  <img src="docs/main-light.png" alt="A project note in Codaro, with a diagram, a checklist and links to other notes">
 </picture>
 
 Codaro is a notes app made for technical work. It understands code, diffs, diagrams, formulas and benchmarks, and it saves every note as a plain `.md` file that you can open anywhere.
@@ -35,7 +35,7 @@ Codaro is a notes app made for technical work. It understands code, diffs, diagr
 
 Type `/` and choose **Code from a repository…**, then pick a function or some lines. The note keeps the code together with its repository, file, lines, commit and function. When that code changes, Codaro marks the note and shows you the diff and the commits behind it.
 
-![A note about a function, with a warning that its code changed](docs/images/linked-code.png)
+![A note about a function, with a warning that its code changed](docs/linked-code.png)
 
 - Code that only moved to other lines, or whose file was renamed, isn't reported. The line numbers follow it.
 - **Update snippet** takes the new code, **Mark as reviewed** says the note is still right, and **Keep old version** stops the warnings.
@@ -47,25 +47,25 @@ It all happens on your computer. Codaro only reads your repositories.
 
 Number the lines from wherever your snippet starts, highlight the ones that matter, and show what was added and removed.
 
-![A bug fix note with highlighted lines of C and a diff](docs/images/code.png)
+![A bug fix note with highlighted lines of C and a diff](docs/code.png)
 
 ### Charts and formulas next to your numbers
 
 A chart reads the table above it, so it changes when the numbers do. There are ten chart types, plus LaTeX formulas and Mermaid diagrams.
 
-![A benchmark note with a table, a column chart and a formula](docs/images/charts.png)
+![A benchmark note with a table, a column chart and a formula](docs/charts.png)
 
 ### Every open task in one place
 
 Any checkbox you write in a note appears here, along with whatever is due today or overdue.
 
-![The Tasks page, grouped by note](docs/images/tasks.png)
+![The Tasks page, grouped by note](docs/tasks.png)
 
 ### Templates for engineering work
 
 Start from 24 templates: technical specs, decision records, bug reports, benchmarks, incident reports, release checklists and more. You can also save your own.
 
-![The template library, with its Planning templates](docs/images/templates.png)
+![The template library, with its Planning templates](docs/templates.png)
 
 ### And also
 
