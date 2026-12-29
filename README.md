@@ -6,7 +6,7 @@
 
 **Notes for programmers and engineers, kept as Markdown files on your computer.**
 
-![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-5e6ad2)
+![Version 0.2.4](https://img.shields.io/badge/version-0.2.4-5e6ad2)
 ![Runs on Linux](https://img.shields.io/badge/runs_on-Linux-5e6ad2)
 [![License: GPL 3.0](https://img.shields.io/badge/license-GPL_3.0-5e6ad2)](LICENSE)
 
@@ -15,13 +15,14 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/main-dark.png">
-  <img src="docs/main-light.png" alt="A project note in Codaro, with a diagram, a checklist and links to other notes">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-dark.png">
+  <img src="docs/images/main-light.png" alt="A project note in Codaro, with a diagram, a checklist and links to other notes">
 </picture>
 
 Codaro is a notes app made for technical work. It understands code, diffs, diagrams, formulas and benchmarks, and it saves every note as a plain `.md` file that you can open anywhere.
 
 - **Yours:** no account and no cloud. Your notes are files in a folder you choose.
+- **Ready for Git:** saving a note changes only the lines you edited.
 - **Offline:** everything works without internet.
 - **Free and open source:** under the GNU GPL 3.0.
 
@@ -30,29 +31,41 @@ Codaro is a notes app made for technical work. It understands code, diffs, diagr
 
 ## Features
 
+### Notes that know when your code changed
+
+Type `/` and choose **Code from a repository…**, then pick a function or some lines. The note keeps the code together with its repository, file, lines, commit and function. When that code changes, Codaro marks the note and shows you the diff and the commits behind it.
+
+![A note about a function, with a warning that its code changed](docs/images/linked-code.png)
+
+- Code that only moved to other lines, or whose file was renamed, isn't reported. The line numbers follow it.
+- **Update snippet** takes the new code, **Mark as reviewed** says the note is still right, and **Keep old version** stops the warnings.
+- **Linked code** in the sidebar lists every note to review.
+
+It all happens on your computer. Codaro only reads your repositories.
+
 ### Code that is easy to talk about
 
 Number the lines from wherever your snippet starts, highlight the ones that matter, and show what was added and removed.
 
-![A bug fix note with highlighted lines of C and a diff](docs/code.png)
+![A bug fix note with highlighted lines of C and a diff](docs/images/code.png)
 
 ### Charts and formulas next to your numbers
 
 A chart reads the table above it, so it changes when the numbers do. There are ten chart types, plus LaTeX formulas and Mermaid diagrams.
 
-![A benchmark note with a table, a column chart and a formula](docs/charts.png)
+![A benchmark note with a table, a column chart and a formula](docs/images/charts.png)
 
 ### Every open task in one place
 
 Any checkbox you write in a note appears here, along with whatever is due today or overdue.
 
-![The Tasks page, grouped by note](docs/tasks.png)
+![The Tasks page, grouped by note](docs/images/tasks.png)
 
 ### Templates for engineering work
 
 Start from 24 templates: technical specs, decision records, bug reports, benchmarks, incident reports, release checklists and more. You can also save your own.
 
-![The template library, with its Planning templates](docs/templates.png)
+![The template library, with its Planning templates](docs/images/templates.png)
 
 ### And also
 
@@ -69,20 +82,20 @@ Start from 24 templates: technical specs, decision records, bug reports, benchma
 
 Download the file for your system from the [latest release](../../releases/latest), then open a terminal in the folder where you saved it.
 
-| System | File |
-| --- | --- |
-| Fedora | `Codaro-0.1.0-x86_64.rpm` |
-| Debian, Ubuntu, Mint | `Codaro-0.1.0-amd64.deb` |
-| Arch, Manjaro | `Codaro-0.1.0-x64.pacman` |
-| Other distros | `Codaro-0.1.0-x86_64.AppImage` |
+| System | Most PCs (x86, 64-bit) | ARM (64-bit) |
+| --- | --- | --- |
+| Fedora | `Codaro-0.2.4-x86_64.rpm` | `Codaro-0.2.4-aarch64.rpm` |
+| Debian, Ubuntu, Mint | `Codaro-0.2.4-amd64.deb` | `Codaro-0.2.4-arm64.deb` |
+| Arch, Manjaro | `Codaro-0.2.4-x64.pacman` | `Codaro-0.2.4-aarch64.pacman` |
+| Other distros | `Codaro-0.2.4-x86_64.AppImage` | `Codaro-0.2.4-arm64.AppImage` |
 
-These are for 64-bit x86 PCs. For ARM, [build it from source](#build-from-source).
+Not sure which column is yours? Run `uname -m`. `x86_64` is the first one and `aarch64` is the second. The commands below are for x86, so on ARM use the name from the second column.
 
 <details open>
 <summary><b>Fedora</b></summary>
 
 ```sh
-sudo dnf install ./Codaro-0.1.0-x86_64.rpm
+sudo dnf install ./Codaro-0.2.4-x86_64.rpm
 ```
 
 </details>
@@ -91,7 +104,7 @@ sudo dnf install ./Codaro-0.1.0-x86_64.rpm
 <summary><b>Debian, Ubuntu, Mint</b></summary>
 
 ```sh
-sudo apt install ./Codaro-0.1.0-amd64.deb
+sudo apt install ./Codaro-0.2.4-amd64.deb
 ```
 
 </details>
@@ -100,7 +113,7 @@ sudo apt install ./Codaro-0.1.0-amd64.deb
 <summary><b>Arch, Manjaro</b></summary>
 
 ```sh
-sudo pacman -U ./Codaro-0.1.0-x64.pacman
+sudo pacman -U ./Codaro-0.2.4-x64.pacman
 ```
 
 </details>
@@ -111,14 +124,14 @@ sudo pacman -U ./Codaro-0.1.0-x64.pacman
 A single file that runs without being installed:
 
 ```sh
-chmod +x Codaro-0.1.0-x86_64.AppImage
-./Codaro-0.1.0-x86_64.AppImage
+chmod +x Codaro-0.2.4-x86_64.AppImage
+./Codaro-0.2.4-x86_64.AppImage
 ```
 
 If it says that FUSE is missing, run it this way:
 
 ```sh
-./Codaro-0.1.0-x86_64.AppImage --appimage-extract-and-run
+./Codaro-0.2.4-x86_64.AppImage --appimage-extract-and-run
 ```
 
 </details>
@@ -155,6 +168,23 @@ Your notes are kept. The app's settings are in `~/.config/Codaro`, which you can
 ├── images/
 └── .codaro/        tags, trash and earlier versions
 ```
+
+### With Git
+
+Run `git init` in that folder, or choose **Set up Git** in **Settings → Your notes**. Codaro never commits, pulls or pushes: that stays with you.
+
+- Notes, templates, images and `.codaro/tags.json` go into Git. The trash, earlier versions and this computer's settings are ignored.
+- If you edit a file in Vim or pull changes, Codaro shows the new text. If you were editing the same note, it asks which version to keep.
+- If a merge leaves a conflict in a note, Codaro lets you keep one side or both.
+- Git doesn't store when a file was edited, so after a fresh clone every note shows the time of the clone.
+
+A linked code block is still ordinary Markdown:
+
+````
+```c start=57 repo=linux file=mm/slub.c lines=57-63 commit=a1b2c3d4e5f6 fn=kmem_cache_alloc
+````
+
+Where `linux` is on each computer is kept out of the notes, so they work on another machine. Codaro asks for the folder once.
 
 - Edit the files in any program, even while Codaro is open.
 - Use another folder from **Settings → Your notes**.
@@ -214,6 +244,7 @@ The ARM packages haven't been tested on a real ARM computer yet. If you try one,
 | --- | --- |
 | `src/main.js` | The window, notifications and tray |
 | `src/store.js` | Reads and writes the notes folder |
+| `src/code.js` | Compares linked code with your repositories |
 | `src/desktop.js` | Differences between desktops |
 | `src/preload.js` | The only link between the interface and the computer |
 | `ui/` | The interface |

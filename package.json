@@ -1,7 +1,7 @@
 {
   "name": "codaro",
   "productName": "Codaro",
-  "version": "0.1.0",
+  "version": "0.2.4",
   "description": "Notes for programmers and engineers, kept as Markdown files on your computer",
   "homepage": "https://example.com/codaro",
   "author": "Bryann",
@@ -13,7 +13,8 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "dist": "electron-builder --linux --x64 --arm64 --publish never",
-    "dist:mac": "electron-builder --mac --publish never"
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:mac-zip": "electron-builder --mac zip --x64 --arm64 --publish never"
   },
   "devDependencies": {
     "@pdf-lib/fontkit": "1.1.1",

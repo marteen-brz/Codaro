@@ -1,7 +1,7 @@
 'use strict';
 const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, protocol, session, shell } = require('electron');
 const fs = require('fs'), path = require('path');
-const { Store } = require('./store'), desk = require('./desktop');
+const { Store } = require('./store'), desk = require('./desktop'), { Code } = require('./code');
 
 app.setName('Codaro');
 if (process.env.CODARO_DATA) app.setPath('userData', path.resolve(process.env.CODARO_DATA));
@@ -11,14 +11,16 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'codaro', privileges: { standard
 const UI = path.join(__dirname, '..', 'ui'), HOME = 'codaro://app/index.html', ICON = path.join(__dirname, '..', 'build', 'icons', '512x512.png');
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; frame-src 'self'; base-uri 'none'; form-action 'none'";
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', ttf: 'font/ttf', woff2: 'font/woff2', woff: 'font/woff', svg: 'image/svg+xml', png: 'image/png' };
-let win = null, store = null, tray = null, quitting = false, prefs = {}, saveT = 0, openError = '';
+let win = null, store = null, code = null, tray = null, quitting = false, prefs = {}, saveT = 0, openError = '', fresh = false;
 
 /* ---- this computer's settings ---- */
 const prefsFile = () => path.join(app.getPath('userData'), 'app.json');
 function loadPrefs() {
   let p = {}; try { p = JSON.parse(fs.readFileSync(prefsFile(), 'utf8')); } catch {}
-  prefs = { folder: '', controls: 'auto', background: true, login: false, spell: true, told: false, bounds: null, maximized: false, ...p };
+  fresh = !p.folder && !process.env.CODARO_FOLDER;
+  prefs = { repos: {}, folder: '', controls: 'auto', background: true, login: false, spell: true, told: false, bounds: null, maximized: false, ...p };
   prefs.folder = process.env.CODARO_FOLDER || prefs.folder || path.join(app.getPath('documents'), 'Codaro');
+  if (!prefs.repos || typeof prefs.repos !== 'object' || Array.isArray(prefs.repos)) prefs.repos = {}; code = new Code(prefs.repos, savePrefs);
 }
 function savePrefs() { clearTimeout(saveT); try { fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(prefsFile() + '.tmp', JSON.stringify(prefs, null, 2)); fs.renameSync(prefsFile() + '.tmp', prefsFile()); } catch {} }
 
@@ -47,6 +49,7 @@ function createWindow(show = true) {
   if (prefs.maximized) w.once('show', () => w.maximize());
   if (show) w.once('ready-to-show', () => w.show());
   for (const e of ['focus', 'blur', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) w.on(e, winState);
+  w.on('focus', () => store?.check?.());
   for (const e of ['resize', 'move', 'maximize', 'unmaximize']) w.on(e, rememberBounds);
   let closing = false;
   w.on('close', async e => {
@@ -90,10 +93,17 @@ function setTray() {
 /* ---- what the page may ask for ---- */
 const api = {
   load: () => { if (openError) throw new Error(openError); return store.all(); },
-  setNote: (id, d) => store.setNote(id, d), delNote: id => store.delNote(id), setNode: (id, d) => store.setNode(id, d), delNode: id => store.delNode(id),
+  setNote: (id, d, how) => store.setNote(id, d, how), outside: (id, mine) => store.outside(id, mine), settle: (id, side) => store.settle(id, side), gitInfo: () => store.gitInfo(), gitInit: () => store.gitInit(), delNote: id => store.delNote(id), setNode: (id, d) => store.setNode(id, d), delNode: id => store.delNode(id),
   versions: n => store.versions(n), setVersion: (id, d) => store.setVersion(id, d), delVersion: id => store.delVersion(id),
   putImage: (b, t) => { if (b.byteLength > 32 * 1048576) throw Object.assign(new Error('too_large'), { code: 'too_large' }); return store.putImage(b, t); }, images: () => store.listImages(), delImage: id => store.delImage(id),
   async saveFile(name, bytes) { const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), path.basename(String(name))) }); if (r.canceled || !r.filePath) return false; await fs.promises.writeFile(r.filePath, Buffer.from(bytes)); return true; },
+  /* code that notes point at: only repositories the person added, and only for reading */
+  repos: () => code.list(), dropRepo: name => code.remove(String(name)), findCode: (name, q) => code.find(name, q), viewCode: (name, file) => code.view(name, file), linkCode: (name, file, a, b) => code.link(name, file, a, b),
+  async addRepo(name) {
+    const r = await dialog.showOpenDialog(win, { title: name ? `Where is “${String(name).slice(0, 80)}” on this computer?` : 'Choose a Git repository', properties: ['openDirectory'] }); if (r.canceled || !r.filePaths[0]) return ''; return code.add(r.filePaths[0], name ? String(name) : '');
+  },
+  checkCode: async list => { const out = []; for (const x of list.slice(0, 5000)) out.push(await code.check(x).catch(e => ({ state: 'error', why: e.message }))); return out.map(({ now, ...x }) => x); }, codeChanges: x => code.changes(x),
+  async showCode(name, file) { const x = await code.at(name, file); shell.showItemInFolder(x.file); },
   notify, minimize: () => win.minimize(), maximize: () => win.isMaximized() ? win.unmaximize() : win.maximize(), close: () => win.close(),
   edit(what, v) { const wc = win.webContents; if (['cut', 'copy', 'paste', 'selectAll'].includes(what)) wc[what](); else if (what === 'fix') wc.replaceMisspelling(String(v)); else if (what === 'learn') wc.session.addWordToSpellCheckerDictionary(String(v)); },
   showNote: id => { const f = store.fileOf(id); if (f) shell.showItemInFolder(f); return !!f; }, openFolder: () => shell.openPath(store.root),
@@ -134,7 +144,11 @@ app.whenReady().then(async () => {
     else { file = path.join(UI, path.normalize(p)); if (!file.startsWith(UI + path.sep)) return no; type = TYPES[path.extname(file).slice(1)] || 'application/octet-stream'; }
     try { return new Response(await fs.promises.readFile(file), { headers: { 'Content-Type': type, 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' } }); } catch { return no; }
   });
-  try { await openStore(prefs.folder); } catch (e) { openError = e.message; }
+  if (fresh && !process.argv.includes('--hidden')) { // the first start
+    const r = await dialog.showMessageBox({ type: 'question', title: 'Codaro', message: 'Where should your notes live?', detail: `Each note is a plain Markdown file in this folder. You can open it in any editor and keep it in Git.\n\n${prefs.folder}`, buttons: ['Use this folder', 'Choose another…'], defaultId: 0, cancelId: 0, noLink: true });
+    if (r.response === 1) { const f = await dialog.showOpenDialog({ title: 'Choose a folder for your notes', properties: ['openDirectory', 'createDirectory'] }); if (!f.canceled && f.filePaths[0]) prefs.folder = f.filePaths[0]; }
+  }
+  try { await openStore(prefs.folder); if (fresh) savePrefs(); } catch (e) { openError = e.message; }
   if (openError) {
     const r = await dialog.showMessageBox({ type: 'warning', message: 'Codaro can’t open your notes folder', detail: `${prefs.folder}\n\n${openError}`, buttons: ['Choose another folder', 'Quit'], cancelId: 1 });
     const f = r.response === 0 && await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
