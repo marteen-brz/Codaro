@@ -19,7 +19,9 @@ if(!['updated','created','title','due'].includes(sort))sort='updated';
 const SORTS={updated:'Last edited',created:'Date created',title:'Title',due:'Date'};
 $('sort').firstElementChild.textContent=SORTS[sort];$('sort').setAttribute('aria-label','Sort notes');
 const REPEAT={'':'Never',daily:'Every day',weekdays:'Every weekday',weekly:'Every week',biweekly:'Every 2 weeks',monthly:'Every month',yearly:'Every year'};
-const clean=(id,d)=>({id,title:String(d.title??''),body:String(d.body??''),tags:Array.isArray(d.tags)?d.tags.map(String):[],tpl:!!d.tpl,lib:typeof d.lib==='string'?d.lib.slice(0,40):'',daily:/^(\d{4}-\d\d-\d\d|\*)$/.test(d.daily)?d.daily:'',pinned:!!d.pinned,trashed:!!d.trashed,trashedAt:+d.trashedAt||0,folder:String(d.folder??''),due:/^\d{4}-\d\d-\d\d$/.test(d.due)?d.due:'',time:/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time)?d.time:'',kind:d.kind==='event'?'event':'deadline',done:!!d.done,repeat:Object.hasOwn(REPEAT,d.repeat)?d.repeat:'',rday:+d.rday||0,remind:[-1,0,10,60,1440].includes(d.remind)?d.remind:0,created:+d.created||0,updated:+d.updated||0});
+const clean=(id,d)=>({id,title:String(d.title??''),body:String(d.body??''),tags:Array.isArray(d.tags)?d.tags.map(String):[],tpl:!!d.tpl,lib:typeof d.lib==='string'?d.lib.slice(0,40):'',daily:/^(\d{4}-\d\d-\d\d|\*)$/.test(d.daily)?d.daily:'',pinned:!!d.pinned,trashed:!!d.trashed,trashedAt:+d.trashedAt||0,folder:String(d.folder??''),due:/^\d{4}-\d\d-\d\d$/.test(d.due)?d.due:'',time:/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time)?d.time:'',kind:d.kind==='event'?'event':'deadline',done:!!d.done,repeat:Object.hasOwn(REPEAT,d.repeat)?d.repeat:'',rday:+d.rday||0,remind:[-1,0,10,60,1440].includes(d.remind)?d.remind:0,created:+d.created||0,updated:+d.updated||0,rev:typeof d.rev==='string'?d.rev:undefined,clash:d.clash?{ours:String(d.clash.ours||''),theirs:String(d.clash.theirs||'')}:null});
+const alertIcon=(c,i,t)=>`<i class="due ${c}" role="img" aria-label="${t}" data-tip="${t}">${svg(i)}</i>`;
+const fixed=n=>n.trashed||!!n.clash; // can be read, not changed
 /* body without table rules, pipes, image lines and code fences: for titles, previews and the word count */
 const bare=b=>b.replace(/^```mermaid\n[\s\S]*?^```$/gmi,'').replace(/^\s*\$\$[ \t]*\n[\s\S]*?^\s*\$\$[ \t]*$/gm,'').replace(/^\s*\$\$.*\$\$\s*$/gm,'').replace(/^<!-- totals: .*$/gm,'').replace(/^```chart\n[^`]*^```$/gm,'').replace(/^(`{3,}|!\[[^\]]*\]\(asset:).*$/gm,'').replace(/^[ \t]*\|[ \t:|-]+\|[ \t]*$/gm,'').replace(/^[ \t]*\|.*\|[ \t]*$/gm,l=>l.replace(/(?<!\\)\|/g,' ').replace(/<br>/g,' ').replace(/\\\|/g,'|').trim());
 const isEmpty=n=>!n.title.trim()&&!n.body.trim()&&!n.tags.length&&!n.due;
@@ -59,7 +61,7 @@ const flat=()=>{const a=[],go=(x,d)=>{a.push([x,d]);x.kids.forEach(k=>go(k,d+1))
 /* A tag shows its own notes plus those of everything nested in it. */
 const inView=(n,v=view)=>{
   if(v==='trash')return n.trashed&&!expired(n);
-  if(n.trashed)return false; if(n.tpl||v==='tpl')return n.tpl&&v==='tpl'; if(v==='all')return true; if(v==='cal')return!!n.due; if(v==='pinned')return n.pinned;
+  if(n.trashed)return false; if(n.tpl||v==='tpl')return n.tpl&&v==='tpl'; if(v==='all')return true; if(v==='stale')return outdated(n); if(v==='cal')return!!n.due; if(v==='pinned')return n.pinned;
   if(isFind(v))return findHit(n,findOf(v));const x=tree().get(v);return!!x&&n.tags.some(g=>x.g.has(g));
 };
 const sorted=a=>a.sort((x,y)=>(y.pinned-x.pinned)||(sort==='title'?name(x).localeCompare(name(y)):sort==='due'?dueKey(x).localeCompare(dueKey(y))||y.updated-x.updated:y[sort]-x[sort]));
@@ -86,19 +88,20 @@ const keepClosed=()=>{try{localStorage.setItem('notes-closed',JSON.stringify([..
 const readLocal=()=>{try{return JSON.parse(localStorage.getItem(LOCAL)||'[]')}catch{return[]}};
 const stored=new Map(), keepStored=n=>stored.set(n.id,{title:n.title,body:n.body,tags:[...n.tags],at:n.updated}); // what is saved right now, the source of versions
 const strip=({id,...d})=>d;
+const asking=new Set(), how=new Map();let leaving=false; // notes another program changed while they were edited here
 async function save(id){
-  if(saving.has(id)||!ready)return;
+  if(saving.has(id)||!ready||asking.has(id))return;
   saving.add(id);
   try{
     while(dirty.has(id)){
       dirty.delete(id);
-      const n=notes.get(id); if(!n)break;
+      const n=notes.get(id); if(!n)break; if(n.clash){toast('Settle the merge conflict in this note first');break}
       const now={title:n.title,body:n.body,tags:[...n.tags],at:n.updated};
       try{
-        if(col)await col.doc(id).set(strip({...n,tags:[...n.tags]}));
+        if(col){const rev=await col.doc(id).set(strip({...n,tags:[...n.tags]}),how.get(id)||(leaving?'both':''));how.delete(id);const m=notes.get(id);if(m&&typeof rev==='string')m.rev=rev}
         else localStorage.setItem(LOCAL,JSON.stringify([...notes.values()].filter(x=>!isEmpty(x))));
         fresh.delete(id);failed=false;maybeVersion(id,now);stored.set(id,now);
-      }catch(e){ if(notes.has(id))dirty.add(id); failed=true; break }
+      }catch(e){ if(e.code==='clash')break; if(notes.has(id))dirty.add(id); if(e.code==='conflict'){askOutside(id);break} failed=true; break }
     }
   }finally{saving.delete(id);status()}
 }
@@ -106,6 +109,7 @@ const flush=()=>{clearTimeout(timer);[...ndirty].forEach(saveNode);[...dirty].fo
 function touch(n,edit=true){ if(edit)n.updated=Date.now(); T=LM=null; dirty.add(n.id); clearTimeout(timer); timer=setTimeout(flush,500); status() }
 function status(){
   const s=$('status');
+  if(asking.has(cur)){s.textContent='Changed outside Codaro';return}
   if(failed){s.innerHTML='Not saved. <button type="button">Try again</button>';s.firstElementChild.onclick=flush;return}
   s.textContent=dirty.size||saving.size?'Saving…':slow?'Opening your notes…':cur&&fresh.has(cur)?'New note':ready&&!col?'Saved in this browser':'Saved';
 }
@@ -118,7 +122,7 @@ function side(){
   const item=(v,i,t,end)=>`<button type="button" data-view="${esc(v)}" aria-current="${v===view}">${isNode(v)?tagIcon(t):svg(i)}<span>${esc(t)}</span>${end??`<i>${all.filter(n=>inView(n,v)).length||''}</i>`}</button>`;
   const branch=(x,d,hide)=>{const shut=closed.has(x.key);return`<div class="n${x.kids.length?' kids':''}${hide?' fold':''}" style="--d:${d}">${item(x.key,x.kind,x.name)}${x.kids.length?`<button type="button" class="tw" data-tw="${esc(x.key)}" aria-expanded="${!shut}" aria-label="${shut?'Expand':'Collapse'} ${esc(x.name)}">${svg('right')}</button>`:''}</div>`+x.kids.map(k=>branch(k,d+1,hide||shut)).join('')};
   const sec=(k,t,end='',root)=>`<div class="hd${end?'':' only'}"${root?' data-root':''}><h2><button type="button" class="sec" data-fs="${k}" aria-expanded="${!closed.has(k)}">${t}<i class="tri"></i></button></h2>${end}</div>`, inside=h=>`<div class="n${closed.has('@ws')?' fold':''}" style="--d:0">${h}</div>`;
-  $('side').innerHTML=item('all','all','All notes').replace('aria-current="true"',`aria-current="${!inDay()}"`)+`<button type="button" data-view="@today" aria-current="${inDay()}" data-tip="Open today’s note" data-tk="D">${svg('daily')}<span>Today</span></button>`+item('tasks','tasks','Tasks',`<i>${openTasks()||''}</i>`)+item('cal','cal','Calendar',(c=>c?`<i class="red">${c}</i><span class="sr">due or overdue</span>`:'')(all.filter(n=>!n.trashed&&/over|today/.test(dueState(n))).length))+item('pinned','pin','Pinned')
+  $('side').innerHTML=item('all','all','All notes').replace('aria-current="true"',`aria-current="${!inDay()}"`)+`<button type="button" data-view="@today" aria-current="${inDay()}" data-tip="Open today’s note" data-tk="D">${svg('daily')}<span>Today</span></button>`+item('tasks','tasks','Tasks',`<i>${openTasks()||''}</i>`)+(all.some(n=>!n.trashed&&!n.tpl&&linksIn(n).length)?item('stale','t-git-branch','Linked code',(c=>c?`<i class="amber">${c}</i><span class="sr">to review</span>`:'')(all.filter(n=>inView(n,'stale')).length)):'')+item('cal','cal','Calendar',(c=>c?`<i class="red">${c}</i><span class="sr">due or overdue</span>`:'')(all.filter(n=>!n.trashed&&/over|today/.test(dueState(n))).length))+item('pinned','pin','Pinned')
     +sec('@ws','Workspace')+inside(item('graph','graph','Graph',''))+inside(item('tpl','tpl','Templates'))
     +(finds().length?sec('@find','Saved searches')+finds().map(d=>`<div class="n${closed.has('@find')?' fold':''}" style="--d:0">${item('find:'+d.id,'filter',d.name)}</div>`).join(''):'')
     +sec('@tags','Tags',`<button type="button" id="addnode" aria-label="New tag" data-tip="New tag">${svg('plus')}</button>`,true)+tree().roots.map(x=>branch(x,0,closed.has('@tags'))).join('')
@@ -128,10 +132,10 @@ function side(){
 function rows(){
   const f=document.activeElement?.dataset?.id, pk=document.activeElement?.dataset?.pick, top=$('rows').scrollTop, a=shown();
   const bin=view==='trash';calMode();graphMode();taskMode();duoDraw();navSeen();
-  $('viewname').textContent={all:'All notes',pinned:'Pinned',tpl:'Templates',trash:'Trash'}[view]||(isFind(view)?findOf(view)?.name:tree().get(view)?.name)||'';
+  $('viewname').textContent={all:'All notes',pinned:'Pinned',tpl:'Templates',trash:'Trash',stale:'Code to review'}[view]||(isFind(view)?findOf(view)?.name:tree().get(view)?.name)||'';
   $('sort').hidden=bin||picking;$('libbar').hidden=view!=='tpl';$('nodemore').hidden=!isNode(view)&&!isFind(view);
-  $('rows').innerHTML=a.map(n=>`<li${picking?' class="tr"':''}>${picking?`<label><input type="checkbox" class="ck" data-pick="${esc(n.id)}" aria-label="Select ${esc(name(n))}"${picked.has(n.id)?' checked':''}></label>`:''}<button type="button" data-id="${esc(n.id)}" aria-current="${n.id===cur}"><b><span>${esc(name(n))}</span>${n.pinned&&!bin?svg('pin'):''}</b><p>${esc(plain(n).slice(0,120))||'No text yet'}</p><small>${bin?leftText(n):n.due?`<span class="due ${dueState(n)}">${svg(n.kind==='event'?'clock':'flag')}${dueText(n)}</span>`:ago(n.updated)}${n.tags.slice(0,2).map(t=>`<span class="badge">${tagName(t)}</span>`).join('')}</small></button></li>`).join('')
-    ||`<li class="none">${!loaded?(slow?'Your notes can’t be reached yet. Still trying.':'Loading your notes…'):{all:'No notes yet',pinned:'Pin a note to keep it here',tpl:'No templates yet. Pick some from the library, press C to write one, or choose Save as template in a note’s menu<br>'+libBtn(),trash:'Trash is empty'}[view]||(isFind(view)?'No notes match this search now':'Drag notes onto this tag to add them')}</li>`;
+  $('rows').innerHTML=a.map(n=>`<li${picking?' class="tr"':''}>${picking?`<label><input type="checkbox" class="ck" data-pick="${esc(n.id)}" aria-label="Select ${esc(name(n))}"${picked.has(n.id)?' checked':''}></label>`:''}<button type="button" data-id="${esc(n.id)}" aria-current="${n.id===cur}"><b><span>${esc(name(n))}</span>${n.pinned&&!bin?svg('pin'):''}${n.clash?alertIcon('over','alert','Merge conflict'):!bin&&outdated(n)?alertIcon('soon','t-git-branch','Code changed'):''}</b><p>${esc(plain(n).slice(0,120))||'No text yet'}</p><small>${bin?leftText(n):n.due?`<span class="due ${dueState(n)}">${svg(n.kind==='event'?'clock':'flag')}${dueText(n)}</span>`:ago(n.updated)}${n.tags.slice(0,2).map(t=>`<span class="badge">${tagName(t)}</span>`).join('')}</small></button></li>`).join('')
+    ||`<li class="none">${!loaded?(slow?'Your notes can’t be reached yet. Still trying.':'Loading your notes…'):{all:'No notes yet',pinned:'Pin a note to keep it here',tpl:'No templates yet. Pick some from the library, press C to write one, or choose Save as template in a note’s menu<br>'+libBtn(),trash:'Trash is empty',stale:'Nothing to review. A note shows up here when code it links to changes'}[view]||(isFind(view)?'No notes match this search now':'Drag notes onto this tag to add them')}</li>`;
   $('rows').scrollTop=top;selbar();
   if(pk)[...$('rows').querySelectorAll('.ck')].find(b=>b.dataset.pick===pk)?.focus();
   if(f)[...$('rows').querySelectorAll('button')].find(b=>b.dataset.id===f)?.focus();
@@ -149,7 +153,7 @@ function selbar(){
 }
 const grow=()=>{for(const e of[$('title')]){const s=$('scroll').scrollTop;e.style.height='auto';e.style.height=e.scrollHeight+'px';$('scroll').scrollTop=s}};
 function tags(n){
-  $('tags').innerHTML=n.tags.map(t=>`<span class="badge">${tagName(t)}${n.trashed?'':`<button type="button" data-untag="${esc(t)}" aria-label="Remove tag ${esc(t)}">${svg('x')}</button>`}</span>`).join('')+(n.trashed?'':'<input id="tag" placeholder="Add tag" aria-label="Add tag" autocomplete="off" maxlength="40" role="combobox" aria-controls="sug" aria-expanded="false">');
+  $('tags').innerHTML=n.tags.map(t=>`<span class="badge">${tagName(t)}${fixed(n)?'':`<button type="button" data-untag="${esc(t)}" aria-label="Remove tag ${esc(t)}">${svg('x')}</button>`}</span>`).join('')+(fixed(n)?'':'<input id="tag" placeholder="Add tag" aria-label="Add tag" autocomplete="off" maxlength="40" role="combobox" aria-controls="sug" aria-expanded="false">');
 }
 function count(n){const w=(bare(n.body).match(/\S+/g)||[]).length;$('count').textContent=w+(w===1?' word':' words')}
 function editor(){
@@ -160,14 +164,14 @@ function editor(){
   $('emptyp').textContent=notes.size?'Pick one from the list, or start a new one.':'Pick a starting point. Everything saves as you type.';
   if(!n){drawStarts();return}
   tplBar(n);if($('title').value!==n.title)$('title').value=n.title;
-  $('title').readOnly=n.trashed;
-  story(n);if(built!==n.id||n.trashed!==locked||bodyText!==n.body){buildBody(n);snap()}undoButtons();
-  $('trashbar').hidden=!n.trashed; $('trash').hidden=$('pin').hidden=n.trashed; $('left').textContent=n.trashed?leftText(n)+'.':'';
+  $('title').readOnly=fixed(n);$('clashbar').hidden=!n.clash;if(n.clash){$('cours').textContent='Keep current'+(n.clash.ours?` (${n.clash.ours.slice(0,30)})`:'');$('ctheirs').textContent='Keep incoming'+(n.clash.theirs?` (${n.clash.theirs.slice(0,30)})`:'')}
+  story(n);if(built!==n.id||fixed(n)!==locked||bodyText!==n.body){buildBody(n);snap()}undoButtons();
+  $('trashbar').hidden=!n.trashed; $('trash').hidden=$('pin').hidden=fixed(n); $('left').textContent=n.trashed?leftText(n)+'.':'';
   $('pin').setAttribute('aria-pressed',n.pinned);
   const read=mode==='read';
   document.querySelectorAll('[data-mode-btn]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.modeBtn===mode));
-  $('body').hidden=read; $('view').hidden=!read; $('fmt').hidden=read||n.trashed;
-  if(read){const v=$('view');show(v,md(n.body,n.trashed)||'<p>Nothing to preview yet.</p>');v.querySelectorAll(':scope>:is(h1,h2,h3)').forEach(h=>h.insertAdjacentHTML('afterbegin','<button type="button" class="fd" aria-expanded="true" aria-label="Collapse section"></button>'));v._f=true;foldAll(v)}
+  $('body').hidden=read; $('view').hidden=!read; $('fmt').hidden=read||fixed(n);
+  if(read){const v=$('view');show(v,md(n.body,fixed(n))||'<p>Nothing to preview yet.</p>');v.querySelectorAll(':scope>:is(h1,h2,h3)').forEach(h=>h.insertAdjacentHTML('afterbegin','<button type="button" class="fd" aria-expanded="true" aria-label="Collapse section"></button>'));v._f=true;foldAll(v)}
   if(!known.has(n.id))known.set(n.id,name(n));when(n);tags(n);count(n);status();drawOutline();drawLinked();grow();fDraw();tplRow();
 }
 const draw=()=>{lists();editor()};
@@ -220,7 +224,7 @@ function split(src){
 }
 const fence=c=>{const m=c.match(/^`{3,}/gm);return'`'.repeat(m?Math.max(...m.map(x=>x.length))+1:3)};
 const join=a=>a.filter(x=>x.img?x.id:x.code||x.table||x.chart||x.math||x.v).map(x=>{if(x.dia){const f=fence(x.v);return f+'mermaid\n'+(x.v?x.v+'\n':'')+f}if(x.math)return'$$\n'+x.v.replace(/\$\$/g,'')+'\n$$';if(x.chart)return chartMD(x);if(x.table)return tableMD(x);if(x.img)return`![${x.alt}|${x.w}](asset:${x.id})`;if(!x.code)return x.v;const f=fence(x.v);return f+x.lang+'\n'+(x.v?x.v+'\n':'')+f}).join('\n');
-function paint(el){const x=segs[el.dataset.s];if(x){const c=codeHTML(x.v,x.lang);el.querySelector('.cg').style.setProperty('--gw',c.gw||'0px');el.querySelector('pre').innerHTML=c.x?c.h:c.h+'\n'}}
+function paint(el){const x=segs[el.dataset.s];if(x){const c=codeHTML(x.v,x.lang,moved(x));el.querySelector('.cg').style.setProperty('--gw',c.gw||'0px');el.querySelector('pre').innerHTML=c.x?c.h:c.h+'\n'}}
 function buildBody(n,parts){
   const a=parts||split(n.body);segs=[];
   for(const x of a){ // always leave somewhere to type around a code block; neighbouring text is one box
@@ -228,19 +232,19 @@ function buildBody(n,parts){
     if(isBlock(x)){if(!p||isBlock(p))segs.push({v:''});segs.push(x)}else if(p&&!isBlock(p))p.v=p.v&&x.v?p.v+'\n'+x.v:p.v||x.v;else segs.push({...x});
   }
   if(!segs.length||isBlock(segs[segs.length-1]))segs.push({v:''});
-  built=n.id;bodyText=n.body;locked=n.trashed;last=null;
-  $('body').innerHTML=segs.map((x,i)=>x.img?picHTML(x,i):x.table?tblHTML(x,i):x.chart?chartHTML(x,i):x.math?mathHTML(x,i):x.code?`<div class="snip" data-s="${i}"><div class="sh"><button type="button" class="lang" data-lang aria-haspopup="menu" aria-label="Language: ${esc(langName(x.lang)||'Choose language')}"${locked?' disabled':''}>${esc(langName(x.lang)||'Choose language')}${svg('down')}</button><button type="button" class="icon" data-copycode aria-label="Copy code" data-tip="Copy code">${svg('copy')}</button>${locked?'':`<button type="button" class="icon" data-codeset aria-label="Code options" aria-haspopup="dialog" aria-expanded="false" data-tip="Line numbers and highlights">${svg('sliders')}</button><button type="button" class="icon red" data-delcode aria-label="Remove code block" data-tip="Remove code block">${svg('trash')}</button>`}</div><div class="cs"><div class="cg"><pre aria-hidden="true"></pre><textarea data-s="${i}" aria-label="Code" placeholder="Type or paste code" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div></div>`
+  built=n.id;bodyText=n.body;locked=fixed(n);last=null;
+  $('body').innerHTML=segs.map((x,i)=>x.img?picHTML(x,i):x.table?tblHTML(x,i):x.chart?chartHTML(x,i):x.math?mathHTML(x,i):x.code?`<div class="snip" data-s="${i}"><div class="sh"><button type="button" class="lang" data-lang aria-haspopup="menu" aria-label="Language: ${esc(langName(x.lang)||'Choose language')}"${locked?' disabled':''}>${esc(langName(x.lang)||'Choose language')}${svg('down')}</button><button type="button" class="icon" data-copycode aria-label="Copy code" data-tip="Copy code">${svg('copy')}</button>${locked?'':`<button type="button" class="icon" data-codeset aria-label="Code options" aria-haspopup="dialog" aria-expanded="false" data-tip="Line numbers and highlights">${svg('sliders')}</button><button type="button" class="icon red" data-delcode aria-label="Remove code block" data-tip="Remove code block">${svg('trash')}</button>`}</div>${anHTML(x.lang,x.v,locked)}<div class="cs"><div class="cg"><pre aria-hidden="true"></pre><textarea data-s="${i}" aria-label="Code" placeholder="Type or paste code" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div></div>`
     :`<div class="txt" data-s="${i}" role="textbox" aria-multiline="true" aria-label="Note text"${i===segs.length-1?' style="flex:1 0 auto"':''}${segs.length===1?' data-ph="Start writing, or type / to add code, tables, images and diagrams"':''}></div>`).join('');
   cellsUp($('body'));
   $('body').querySelectorAll('.txt').forEach(t=>rich(t));
-  $('body').querySelectorAll('textarea[data-s],.txt').forEach(t=>{t.value=segs[t.dataset.s].v;t.readOnly=locked;if(!segs[t.dataset.s].code&&!segs[t.dataset.s].math)t.spellcheck=conf.spell});
+  $('body').querySelectorAll('textarea[data-s],.txt').forEach(t=>{t.value=segs[t.dataset.s].v;t.readOnly=locked||!!linkOf(segs[t.dataset.s].lang);if(!segs[t.dataset.s].code&&!segs[t.dataset.s].math)t.spellcheck=conf.spell});
   $('body').querySelectorAll('.snip').forEach(paint);charts($('body'));foldAll();mathAll($('body'));
 }
 const area=i=>$('body').querySelector(`:is(textarea,.txt)[data-s="${i}"]`);
 const act=()=>last?.isConnected?last:area(segs.length-1);
 const focusBody=()=>{const t=area(0);t?.focus({preventScroll:true});t?.setSelectionRange(0,0)};
 const at=(i,p)=>{if(p==null)while(i>0&&gone(i))i--;else if(!p)while(i<segs.length-1&&gone(i))i++;if(!p&&gone(i))return;const t=area(i);if(!t){if(segs[i]?.table)return cellAt(i,p==null?segs[i].rows.length-1:0,0);$('body').querySelector(`:is(.pic,.chart)[data-s="${i}"]`)?.focus();return}t.focus();const q=p==null?visEnd(t):p||visStart(t);t.setSelectionRange(q,q)};
-function changed(kind){const n=notes.get(cur);charts($('body'));totUp();n.body=bodyText=join(segs);snap(kind);touch(n);count(n);drawOutline();lists();fDraw();tplRow()}
+function changed(kind){const n=notes.get(cur);charts($('body'));totUp();n.body=bodyText=join(segs);snap(kind);touch(n);if(n.body.includes('repo='))codeSoon();count(n);drawOutline();lists();fDraw();tplRow()}
 function rebuild(parts){const n=notes.get(cur);n.body=join(parts);buildBody(n,parts);snap();touch(n);grow();count(n);drawOutline();lists();fDraw();tplRow()}
 $('body').addEventListener('focusin',e=>{if(e.target.matches('textarea,.txt,.cell'))last=e.target});
 /* single characters join into one undo step; anything bigger is a step of its own */
@@ -294,7 +298,7 @@ $('lpl').addEventListener('pointerdown',e=>{e.preventDefault();const b=e.target.
 
 /* the / menu, and language suggestions after ``` */
 const INSERTS=()=>[
-  {t:'Code block',i:'snippet',k:'code snippet',go:()=>addCode()},{t:'Table',i:'table',k:'grid rows columns',go:()=>addTable()},{t:'Diagram',i:'dia',k:'mermaid flowchart sequence database state class graph timeline gantt',go:()=>addDia()},{t:'Formula',i:'fx',k:'math latex equation katex',go:()=>addMath()},{t:'Chart',i:'bars',k:'graph columns bars line area donut pie histogram scatter box correlation',go:()=>addChart()},{t:'Link to note',i:'nlink',k:'backlink mention reference page',go:()=>put(act().selectionStart,act().selectionEnd,'[[')},{t:'Image',i:'image',k:'picture photo upload',go:()=>$('files').click()},
+  {t:'Code block',i:'snippet',k:'code snippet',go:()=>addCode()},{t:'Code from a repository…',i:'t-git-branch',k:'git link anchor source file function snippet repo',go:()=>linkCode()},{t:'Table',i:'table',k:'grid rows columns',go:()=>addTable()},{t:'Diagram',i:'dia',k:'mermaid flowchart sequence database state class graph timeline gantt',go:()=>addDia()},{t:'Formula',i:'fx',k:'math latex equation katex',go:()=>addMath()},{t:'Chart',i:'bars',k:'graph columns bars line area donut pie histogram scatter box correlation',go:()=>addChart()},{t:'Link to note',i:'nlink',k:'backlink mention reference page',go:()=>put(act().selectionStart,act().selectionEnd,'[[')},{t:'Image',i:'image',k:'picture photo upload',go:()=>$('files').click()},
   {t:'Deadline or event…',i:'flag',k:'due calendar reminder schedule time',go:()=>dueOpen()},{t:'Date…',i:'date',k:'calendar day',go:pickDate},{t:'Today',i:'date',k:'date',n:fmtDate(new Date()),go:()=>put(act().selectionStart,act().selectionEnd,fmtDate(new Date()))},
   {t:'Time now',i:'clock',k:'hour',n:nowTime(),go:()=>put(act().selectionStart,act().selectionEnd,nowTime())},
   {t:'Heading',i:'head',k:'title',go:()=>lines('## ')},{t:'Bulleted list',i:'list',k:'',go:()=>lines('- ')},{t:'Checklist',i:'check',k:'todo task',go:()=>lines('- [ ] ')},{t:'Quote',i:'quote',k:'',go:()=>lines('> ')},
@@ -480,7 +484,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy
 function segKey(e,t){
   const i=+t.dataset.s,x=segs[i],a=t.selectionStart,b=t.selectionEnd,v=t.value,mod=e.metaKey||e.ctrlKey,ls=v.lastIndexOf('\n',a-1)+1,one=a===b;
   const stop=()=>{e.preventDefault();return true};
-  if(t.readOnly)return true;
+  if(t.readOnly&&(locked||!/^Arrow/.test(e.key)&&!(e.key==='Enter'&&mod)))return true;
   if(!mod&&!e.shiftKey&&!e.altKey&&one){
     if(e.key==='ArrowUp'&&i>0&&(x.code||x.math?ls===0:caretXY(t,a).top-caretXY(t,visStart(t)).top<8)){at(i-1);return stop()}
     if(e.key==='ArrowDown'&&i<segs.length-1&&(x.code||x.math?v.indexOf('\n',a)<0:caretXY(t,visEnd(t)).top-caretXY(t,a).top<8)){at(i+1,0);return stop()}
@@ -681,7 +685,7 @@ function md(src,locked){
     const tb=tableAt(L,i);if(tb){const x=tabl=tb.x,tr=(r,g)=>`<tr>${r.map((c,k)=>`<${g} style="text-align:${x.al[k]}">${c.split('\n').map(inline).join('<br>')}</${g}>`).join('')}</tr>`;out.push(`<div class="tv" tabindex="0"><table style="min-width:${x.w.length*96}px;--mw:${Math.round(Math.min(x.w.length*170,9000/Math.min(...x.w)))}px"><colgroup>${x.w.map(w=>`<col style="width:${w}%">`).join('')}</colgroup><thead>${tr(x.rows[0],'th')}</thead><tbody>${x.rows.slice(1).map(r=>tr(r,'td')).join('')}</tbody>${foot(x)}</table></div>`);i=tb.next;continue}
     if(m=l.match(IMG)){out.push(`<div class="pic" style="width:${pct(m[2])}%"><img src="/_blob/${m[3]}" alt="${esc(m[1])}"></div>`);i++;continue}
     if(m=l.match(/^\s*\$\$(.*?)(\$\$)?\s*$/)){let v=null;if(m[2]&&m[1].trim())v=m[1].trim();else if(!m[2]&&!m[1].trim()){const e=L.findIndex((l,k)=>k>i&&/^\s*\$\$\s*$/.test(l));if(e>0){v=L.slice(i+1,e).join('\n');i=e}}if(v!=null){i++;if(v.trim())out.push(`<div class="mv" data-m="${esc(v)}"><pre>${esc(v)}</pre></div>`);continue}out.push(`<p>${esc(l)}</p>`);i++;continue}
-    if(m=l.match(FENCE)){const c=[],end=closes(m[1]);i++;while(i<L.length&&!end.test(L[i]))c.push(L[i++]);i++;if(m[2].toLowerCase()==='mermaid'){out.push(`<div class="mv dia" data-m="${esc(c.join('\n'))}"><pre>${esc(c.join('\n'))}</pre></div>`);continue}if(m[2].toLowerCase()==='chart'){let t=tabl;for(let k=i;!t&&k<L.length;k++)t=tableAt(L,k)?.x;mdCharts.push({x:readChart(c.join('\n')),t:t||null});out.push(`<div class="chart" data-c="${mdCharts.length-1}"><figure class="cv"></figure></div>`);continue}const g=codeHTML(c.join('\n'),m[2]);out.push(`<div class="snip"><div class="sh"><span>${esc(langName(m[2])||'Code')}</span><button type="button" class="icon" data-copycode aria-label="Copy code" data-tip="Copy code">${svg('copy')}</button></div><pre tabindex="0"><code${g.x?` class="cx" style="--gw:${g.gw}"`:''}>${g.h}</code></pre></div>`);continue}
+    if(m=l.match(FENCE)){const c=[],end=closes(m[1]);i++;while(i<L.length&&!end.test(L[i]))c.push(L[i++]);i++;if(m[2].toLowerCase()==='mermaid'){out.push(`<div class="mv dia" data-m="${esc(c.join('\n'))}"><pre>${esc(c.join('\n'))}</pre></div>`);continue}if(m[2].toLowerCase()==='chart'){let t=tabl;for(let k=i;!t&&k<L.length;k++)t=tableAt(L,k)?.x;mdCharts.push({x:readChart(c.join('\n')),t:t||null});out.push(`<div class="chart" data-c="${mdCharts.length-1}"><figure class="cv"></figure></div>`);continue}const g=codeHTML(c.join('\n'),m[2],locked?0:moved({lang:m[2],v:c.join('\n')}));out.push(`<div class="snip"><div class="sh"><span>${esc(langName(m[2])||'Code')}</span><button type="button" class="icon" data-copycode aria-label="Copy code" data-tip="Copy code">${svg('copy')}</button></div>${anHTML(m[2],c.join('\n'),locked)}<pre tabindex="0"><code${g.x?` class="cx" style="--gw:${g.gw}"`:''}>${g.h}</code></pre></div>`);continue}
     if(m=l.match(/^(#{1,3})\s+(.*)/)){out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`);i++;continue}
     if(/^\s*(-{3,}|\*{3,})\s*$/.test(l)){out.push('<hr>');i++;continue}
     if(l[0]==='>'){const c=[];while(i<L.length&&L[i][0]==='>')c.push(inline(L[i++].replace(/^>\s?/,'')));out.push(`<blockquote>${c.join('<br>')}</blockquote>`);continue}
@@ -708,7 +712,7 @@ function open(id,focus){dayOn=false;if(id!==cur){flush();leave();if(conf.open!==
 function create(t=TPL[0],extra={}){
   if(!ready)return;
   flush();leave();mode='write';
-  if(view==='trash'||view==='pinned'||full(view)||isFind(view))view='all';
+  if(view==='trash'||view==='pinned'||view==='stale'||full(view)||isFind(view))view='all';
   const isTpl=view==='tpl'&&t===TPL[0]&&!Object.keys(extra).length;if(view==='tpl'&&!isTpl)view='all';
   const now=Date.now(), id=now.toString(36)+Math.random().toString(36).slice(2,8);
   notes.set(id,{id,title:t[2],body:t[3],tags:view.startsWith('tag:')?[view.slice(4)]:[],folder:'',due:'',time:'',kind:'deadline',done:false,repeat:'',rday:0,remind:conf.remind,tpl:isTpl,daily:'',...extra,pinned:false,trashed:false,trashedAt:0,created:now,updated:now});
@@ -921,7 +925,7 @@ let menuFrom=null;
 function place(el,x,y,right){el.hidden=false;const w=el.offsetWidth,h=el.offsetHeight;el.style.left=Math.max(8,Math.min(innerWidth-w-8,right?x-w:x))+'px';el.style.top=Math.max(8,Math.min(innerHeight-h-8,y))+'px'}
 function closeMenu(back){if($('menu').hidden)return;$('menu').hidden=true;$('sort').setAttribute('aria-expanded','false');$('setmain').querySelector('.dd[aria-expanded=true]')?.setAttribute('aria-expanded','false');if(back)menuFrom?.focus?.()}
 function menu(items,x,y,right,from){
-  closeMenu();$('tip').hidden=true;menuFrom=from;($('settings').open?$('settings'):$('pal').open?$('pal'):$('pdfd').open?$('pdfd'):document.body).append($('menu'));
+  closeMenu();$('tip').hidden=true;menuFrom=from;($('settings').open?$('settings'):$('pal').open?$('pal'):$('pdfd').open?$('pdfd'):$('codel').open?$('codel'):document.body).append($('menu'));
   $('menu').innerHTML=items.map((m,i)=>m?`<button type="button" tabindex="-1" data-i="${i}" ${m.red?'class="red" ':''}role="${'on'in m?'menuitemradio':'menuitem'}"${'on'in m?` aria-checked="${m.on}"`:''}>${m.g?tagIcon(m.g):m.i?svg(m.i):''}<span>${esc(m.t)}</span>${m.on?svg('tick'):''}${m.k?`<kbd>${key(m.k)}</kbd>`:''}</button>`:'<hr>').join('');
   $('menu').onclick=e=>{const b=e.target.closest('[data-i]');if(b){closeMenu(true);items[b.dataset.i].go()}};
   place($('menu'),x,y,right);($('menu').querySelector('[aria-checked=true]')||$('menu').querySelector('button')).focus({preventScroll:true});
@@ -999,9 +1003,11 @@ const SETS=[
     {t:'Keep running when closed',d:'Reminders only work while Codaro is running. '+(mac?'Quit it with Command Q':'Quit it with Ctrl Q'),sw:'bg',did:()=>host.call('setPref','background',conf.bg)},
     {t:'Open when you sign in',d:'Starts in the background, without a window',sw:'login',did:()=>host.call('setPref','login',conf.login).catch(()=>toast('That couldn’t be changed. Try again.'))}]},
     {h:'About',rows:[{t:'Codaro '+host.version,d:'Free and open source, under the GNU General Public License 3.0',txt:' '}]}]},
+  {group:'Data',name:'Code repositories',i:'t-git-branch',parts:[{get rows(){return[...repos.map(r=>({t:esc(r.name),d:esc(r.path)+(r.ok?'':'. This folder isn’t there now'),btn:'Remove',go:()=>dropRepo(r.name)})),{t:'Add a repository',d:'Link notes to its code, and see when that code changes. Codaro only reads it, on this computer',btn:'Choose',go:()=>addRepo()}]}}]},
   {group:'Data',name:'Your notes',i:'data',parts:[{rows:[
     {t:'Notes folder',d:esc(host.folder),btn:'Open',go:()=>host.call('openFolder')},
     {t:'Use another folder',d:'Notes already in it are opened. Your current notes stay where they are',btn:'Choose',go:()=>host.call('pickFolder').catch(e=>toast('That folder can’t be used. Choose another one.'))},
+    {t:'Git',get d(){return gitText()},btn:'Set up Git',get txt(){return gitI?.on===false&&gitI.can?'':' '},go:async()=>{try{await host.call('gitInit')}catch{toast('Git couldn’t be started here')}gitLook()}},
     {t:'Copy all notes',d:'Copies every note outside the trash as Markdown',btn:'Copy',go:copyAll,off:()=>![...notes.values()].some(n=>!n.trashed&&!isEmpty(n))},
     {t:'Import notes',d:'Markdown or text files, a backup, or a .zip from Obsidian or Notion',btn:'Import',go:()=>{settings(false);$('imp').click()},off:()=>!ready},
     {t:'Export all notes',get d(){return'A .zip with every note as Markdown, plus your images, tags and templates. '+(backupAt?'Last backup: '+fmtDate(new Date(backupAt)):'No backup yet')},btn:'Export',go:()=>exportAll(),off:()=>!live().length},
@@ -1030,7 +1036,7 @@ function drawSettings(){
 function settings(on){
   if(on===$('settings').open)return;closeMenu();$('tip').hidden=true;$('gear').setAttribute('aria-expanded',on);
   if(!on){$('settings').close();return}
-  $('setq').value='';drawSettings();$('settings').showModal();$('setmain').scrollTop=0;matchMedia('(pointer:coarse)').matches?$('settings').focus():$('setq').focus();
+  $('setq').value='';gitLook();drawSettings();$('settings').showModal();$('setmain').scrollTop=0;matchMedia('(pointer:coarse)').matches?$('settings').focus():$('setq').focus();
 }
 $('gear').onclick=()=>settings(true);$('setx').onclick=()=>settings(false);
 $('settings').onclose=()=>{closeMenu();document.body.append($('menu'));$('gear').setAttribute('aria-expanded','false')};
@@ -1121,7 +1127,7 @@ $('scroll').addEventListener('click',e=>{if(mode==='write'&&(e.target===$('scrol
 
 /* ---------- search and commands ---------- */
 let hits=[], sel=0;
-const cmds=()=>[...TPL.map(t=>({t:'New: '+t[0].toLowerCase(),i:t[1],k:t===TPL[0]?'C':'',go:()=>create(t)})),...tpls().map(t=>({t:'New: '+name(t),i:'tpl',go:()=>useTpl(t)})),{t:'Today’s note',i:'daily',k:'D',go:()=>today()},{t:'New tag',i:'tag',go:()=>addTagNode()},{t:'Open tasks',i:'tasks',k:'T',go:()=>goto('tasks')},{t:'Open calendar',i:'cal',go:()=>goto('cal')},...(roomy()?[{t:'Open a note beside',i:'cols',go:pickBeside}]:[]),{t:'Open graph',i:'graph',go:()=>goto('graph')},{t:'Open templates',i:'tpl',go:()=>goto('tpl')},{t:'Browse template library',i:'lib',go:()=>openLib()},{t:'Import notes',i:'load',go:()=>$('imp').click()},{t:'Export all notes',i:'save',go:()=>exportAll()},{t:'Settings',i:'gear',k:'m,',go:()=>settings(true)},{t:document.documentElement.dataset.mode==='dark'?'Switch to light theme':'Switch to dark theme',i:'sun',k:mac?'smL':'msL',go:toggleTheme},
+const cmds=()=>[...TPL.map(t=>({t:'New: '+t[0].toLowerCase(),i:t[1],k:t===TPL[0]?'C':'',go:()=>create(t)})),...tpls().map(t=>({t:'New: '+name(t),i:'tpl',go:()=>useTpl(t)})),{t:'Today’s note',i:'daily',k:'D',go:()=>today()},{t:'New tag',i:'tag',go:()=>addTagNode()},...(cur&&!fixed(notes.get(cur))?[{t:'Link code from a repository',i:'t-git-branch',go:()=>linkCode(null,palAt)}]:[]),{t:'Review linked code',i:'t-git-branch',go:()=>goto('stale')},{t:'Open tasks',i:'tasks',k:'T',go:()=>goto('tasks')},{t:'Open calendar',i:'cal',go:()=>goto('cal')},...(roomy()?[{t:'Open a note beside',i:'cols',go:pickBeside}]:[]),{t:'Open graph',i:'graph',go:()=>goto('graph')},{t:'Open templates',i:'tpl',go:()=>goto('tpl')},{t:'Browse template library',i:'lib',go:()=>openLib()},{t:'Import notes',i:'load',go:()=>$('imp').click()},{t:'Export all notes',i:'save',go:()=>exportAll()},{t:'Settings',i:'gear',k:'m,',go:()=>settings(true)},{t:document.documentElement.dataset.mode==='dark'?'Switch to light theme':'Switch to dark theme',i:'sun',k:mac?'smL':'msL',go:toggleTheme},
   ...(cur&&!notes.get(cur).trashed?[{t:notes.get(cur).pinned?'Unpin this note':'Pin this note',i:'pin',go:pin},{t:'Set a deadline or event',i:'flag',go:()=>dueOpen()},...(hasHeads()?[{t:'Collapse all sections',i:'folds',go:()=>foldEvery(true)},{t:'Expand all sections',i:'unfolds',go:()=>foldEvery(false)}]:[]),...(notes.get(cur).tpl?[]:[{t:'Save this note as a template',i:'tpl',go:()=>saveTpl(cur)}]),{t:'Find in this note',i:'find',k:'mF',go:()=>fOpen(false)},{t:'Find and replace in this note',i:'replace',k:mac?'':'mH',go:()=>fOpen(true)},{t:'Version history',i:'hist',go:()=>openHistory(cur)},{t:'Export this note as PDF',i:'pdf',go:()=>openPdf(cur)},{t:'Export this note as Markdown',i:'save',go:()=>exportNote(cur)},{t:conf.outline?'Hide outline':'Show outline',i:'outline',go:toggleOutline},{t:mode==='read'?'Write':'Preview this note',i:'note',k:'mE',go:()=>setMode(mode==='read'?'write':'read')},{t:'Move this note to trash',i:'trash',go:()=>bin()}]:[])];
 const hl=(s,q)=>{const i=q?s.toLowerCase().indexOf(q):-1;return i<0?esc(s):esc(s.slice(0,i))+'<mark>'+esc(s.slice(i,i+q.length))+'</mark>'+esc(s.slice(i+q.length))};
 function search(){
@@ -1139,7 +1145,8 @@ const mark=()=>{[...$('hits').querySelectorAll('button')].forEach((b,i)=>{b.setA
 const run=i=>{const h=hits[i];if(!h)return;const p=palPick;$('pal').close();palPick=p;h.go();palPick=null};
 let palPick=null,palEdit=null;
 const typing=()=>/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||document.activeElement.isContentEditable;
-const palette=o=>{if($('pal').open)return;settings(false);palPick=o?.go||null;const d=o?.edit&&nodes.get(o.edit);palEdit=d?d.id:null;$('q').value=d?d.q.text:'';$('q').placeholder=o?.h||'Search notes or run a command';qf=d?{...d.q,has:new Set(d.q.has)}:{tag:'',updated:'',created:'',has:new Set()};drawFilters();$('pal').showModal();search();$('q').focus()};
+let palAt=null;const caret=()=>{const t=cur&&act();return t?{s:t.dataset.s,a:t.selectionStart,b:t.selectionEnd}:null}; // a window that opens and closes can move the cursor, so its place is kept
+const palette=o=>{if($('pal').open)return;palAt=caret();settings(false);palPick=o?.go||null;const d=o?.edit&&nodes.get(o.edit);palEdit=d?d.id:null;$('q').value=d?d.q.text:'';$('q').placeholder=o?.h||'Search notes or run a command';qf=d?{...d.q,has:new Set(d.q.has)}:{tag:'',updated:'',created:'',has:new Set()};drawFilters();$('pal').showModal();search();$('q').focus()};
 $('find').onclick=()=>palette();$('q').oninput=search;
 $('q').onkeydown=e=>{if(e.isComposing)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();sel=(sel+(e.key==='ArrowDown'?1:-1)+hits.length)%(hits.length||1);mark()}else if(e.key==='Enter'){e.preventDefault();run(sel)}};
 $('hits').onclick=e=>{const b=e.target.closest('[data-i]');if(b)run(+b.dataset.i)};
@@ -1958,7 +1965,7 @@ $('bkgo').onclick=()=>{$('bk').hidden=true;exportAll()};$('bkno').onclick=()=>{t
 setInterval(backupCheck,60000);setTimeout(backupCheck,6000);
 
 /* ---------- search filters ---------- */
-const HAS={deadline:['Deadline',n=>n.due&&n.kind!=='event'],event:['Event',n=>n.due&&n.kind==='event'],late:['Overdue deadline',n=>dueState(n)==='over'],todo:['Unfinished checklist',n=>/^\s*[-*] \[ \]/m.test(n.body)],link:['Link to a note',n=>outLinks(n).size>0],table:['Table',n=>split(n.body).some(x=>x.table)],dia:['Diagram',n=>split(n.body).some(x=>x.dia)],math:['Formula',n=>split(n.body).some(x=>x.math&&!x.dia)||/(?<![\w$])\$(?=\S)[^$\n]*[^\s$]\$(?!\d)/.test(n.body)],chart:['Chart',n=>split(n.body).some(x=>x.chart)],image:['Image',n=>/\]\(asset:/.test(n.body)],code:['Code block',n=>split(n.body).some(x=>x.code)]};
+const HAS={deadline:['Deadline',n=>n.due&&n.kind!=='event'],event:['Event',n=>n.due&&n.kind==='event'],late:['Overdue deadline',n=>dueState(n)==='over'],todo:['Unfinished checklist',n=>/^\s*[-*] \[ \]/m.test(n.body)],link:['Link to a note',n=>outLinks(n).size>0],table:['Table',n=>split(n.body).some(x=>x.table)],dia:['Diagram',n=>split(n.body).some(x=>x.dia)],math:['Formula',n=>split(n.body).some(x=>x.math&&!x.dia)||/(?<![\w$])\$(?=\S)[^$\n]*[^\s$]\$(?!\d)/.test(n.body)],chart:['Chart',n=>split(n.body).some(x=>x.chart)],image:['Image',n=>/\]\(asset:/.test(n.body)],code:['Code block',n=>split(n.body).some(x=>x.code)],linked:['Linked code',n=>linksIn(n).length>0]};
 const SPAN={'':'Any time',today:'Today',week:'Last 7 days',month:'Last 30 days',year:'This year'};
 const spanFrom=k=>{const d=new Date(),z=new Date(d.getFullYear(),d.getMonth(),d.getDate());return{today:+z,week:+addDays(z,-6),month:+addDays(z,-29),year:+new Date(d.getFullYear(),0,1)}[k]};
 let qf={tag:'',updated:'',created:'',has:new Set()};
@@ -2357,28 +2364,35 @@ function incoming(snap){
   }else if(snap.docs.length)loaded=loaded||false;
   lists();
   const n=notes.get(cur);
-  if(!n||$('editor').hidden||(!dirty.has(cur)&&!saving.has(cur)&&($('title').value!==n.title||bodyText!==n.body||$('pin').getAttribute('aria-pressed')!==String(n.pinned)||$('trashbar').hidden===n.trashed)))editor();else{status();when(n)}
+  if(!n||$('editor').hidden||(!dirty.has(cur)&&!saving.has(cur)&&($('title').value!==n.title||bodyText!==n.body||$('pin').getAttribute('aria-pressed')!==String(n.pinned)||$('trashbar').hidden===n.trashed||locked!==fixed(n))))editor();else{status();when(n)}
 }
 /* ---------- code options, kept after the language: ```c start=57 {59,61-63} diff ---------- */
 function codeOpt(s){
-  s=(s||'').trim();let word=s.split(/[\s,{]/)[0];if(word.includes('='))word='';let rest=s.slice(word.length);const take=re=>{const m=rest.match(re);if(m)rest=rest.replace(m[0],' ');return m};
+  s=(s||'').trim();let word=s.split(/[\s,{]/)[0];if(word.includes('='))word='';let rest=s.slice(word.length);const link=linkOf(s);if(link)rest=rest.replace(LINKED,' ').replace(/(^|\s)(uncommitted|keep)(?=\s|$)/g,' ');const take=re=>{const m=rest.match(re);if(m)rest=rest.replace(m[0],' ');return m};
   const st=take(/(?:^|\s)(?:startline|linenostart|linenums|start)\s*=\s*"?(\d{1,6})"?/i),fl=take(/(?:^|\s)(?:showlinenumbers|linenums)(?=\s|$)/i),mk=take(/\{([\d,\s-]*)\}/),df=take(/(?:^|\s)diff(?=\s|$)/i),own=/^(diff|patch)$/i.test(word);
-  return{word,num:!!(st||fl),from:st?+st[1]:1,mark:mk?tidyLines(mk[1]):'',diff:!!df||own,own,rest:rest.replace(/^[\s,]+|\s+$/g,'').replace(/\s+/g,' ')};
+  return{word,num:!!(st||fl),from:st?+st[1]:1,mark:mk?tidyLines(mk[1]):'',diff:!!df||own,own,link,rest:rest.replace(/^[\s,]+|\s+$/g,'').replace(/\s+/g,' ')};
 }
+/* a block linked to a repository also has: repo=linux file=mm/slub.c lines=57-63 commit=a1b2c3d4e5f6 fn=kmem_cache_alloc */
+const LINKED=/(?:^|\s)(repo|file|lines|commit|fn|seen)=(?:"([^"]*)"|([^\s"{}]+))/g;
+function linkOf(s){
+  if(!s||!s.includes('repo=')||!s.includes('file='))return null;const a={};for(const m of s.matchAll(LINKED))a[m[1]]??=m[2]??m[3];if(!a.repo||!a.file)return null;
+  const l=(a.lines||'').match(/^(\d{1,7})(?:-(\d{1,7}))?$/),bare=' '+s.replace(LINKED,' ')+' ';return{repo:a.repo,file:a.file,from:l?+l[1]:1,to:l?+(l[2]||l[1]):0,commit:/^[0-9a-f]{7,64}$/.test(a.commit)?a.commit:'',fn:a.fn||'',seen:a.seen||'',loose:bare.includes(' uncommitted '),keep:bare.includes(' keep ')};
+}
+const linkInfo=l=>{const q=v=>/^[^\s"{}`,=]+$/.test(v)?v:'"'+v+'"';return['repo='+q(l.repo),'file='+q(l.file),`lines=${l.from}${l.to>l.from?'-'+l.to:''}`,l.commit?'commit='+l.commit:'',l.loose?'uncommitted':'',l.fn?'fn='+q(l.fn):'',l.seen?'seen='+l.seen:'',l.keep?'keep':''].filter(Boolean).join(' ')};
 const tidyLines=s=>[...String(s).matchAll(/(\d{1,6})(?:\s*[-–]\s*(\d{1,6}))?/g)].map(m=>m[2]&&+m[2]!==+m[1]?Math.min(m[1],m[2])+'-'+Math.max(m[1],m[2]):+m[1]).join(', ');
 const lineSet=s=>{const o=new Set();for(const m of s.matchAll(/(\d+)(?:-(\d+))?/g))for(let k=+m[1];k<=+(m[2]||m[1])&&o.size<20000;k++)o.add(k);return o};
 const setLines=o=>{const a=[...o].sort((x,y)=>x-y),r=[];for(const k of a){const l=r[r.length-1];l&&l[1]===k-1?l[1]=k:r.push([k,k])}return r.map(([x,y])=>x===y?x:x+'-'+y).join(', ')};
-const codeInfo=o=>{const x=[o.num?'start='+o.from:'',o.mark?`{${o.mark.replace(/\s/g,'')}}`:'',o.diff&&!o.own?'diff':'',o.rest].filter(Boolean);return[o.word||(x.length?'text':''),...x].filter(Boolean).join(' ')};
+const codeInfo=o=>{const x=[o.num?'start='+o.from:'',o.mark?`{${o.mark.replace(/\s/g,'')}}`:'',o.diff&&!o.own?'diff':'',o.link?linkInfo(o.link):'',o.rest].filter(Boolean);return[o.word||(x.length?'text':''),...x].filter(Boolean).join(' ')};
 const langName=s=>langOf(s)?.name||(w=>/^(text|txt|plain|plaintext)$/i.test(w)?'Plain text':/^(diff|patch)$/i.test(w)?'Diff':w)(codeOpt(s).word);
 /* code as HTML; with options on, each line is an element of its own so it can carry a number and a color */
-function codeHTML(code,lang){
+function codeHTML(code,lang,by=0){ // by: how far linked code has moved since, so the numbers are the ones in the file now
   const o=codeOpt(lang),h=hl2(code,lang);if(!o.num&&!o.mark&&!o.diff)return{h,gw:'',x:false};
   const raw=code.split('\n'),on=lineSet(o.mark),open=[];let n=o.from-1;
   const out=h.split('\n').map((l,i)=>{
     const pre=open.join('');for(const m of l.matchAll(/<(\/?)span[^>]*>/g))m[1]?open.pop():open.push(m[0]);
     const r=raw[i]||'',k=!o.diff||o.own&&/^(\+\+\+|---)(\s|$)/.test(r)?'':r[0]==='+'?'add':r[0]==='-'?'del':'';if(k!=='del')n++;
-    return`<span class="cl${k?' '+k:''}${k!=='del'&&on.has(n)?' mark':''}"${o.num?` data-n="${k==='del'?'':n}"`:''}>${pre}${l}${'</span>'.repeat(open.length)}\n</span>`}).join('');
-  return{h:out,gw:o.num?`calc(${String(Math.max(n,o.from)).length}ch + 20px)`:'0px',x:true};
+    return`<span class="cl${k?' '+k:''}${k!=='del'&&on.has(n)?' mark':''}"${o.num?` data-n="${k==='del'?'':n+by}"`:''}>${pre}${l}${'</span>'.repeat(open.length)}\n</span>`}).join('');
+  return{h:out,gw:o.num?`calc(${String(Math.max(n,o.from)+by).length}ch + 20px)`:'0px',x:true};
 }
 let codeI=-1;
 const codeShut=back=>{if($('codep').hidden)return;$('codep').hidden=true;const b=$('body').querySelector(`.snip[data-s="${codeI}"] [data-codeset]`);b?.setAttribute('aria-expanded','false');if(back)b?.focus()};
@@ -2400,8 +2414,139 @@ addEventListener('pointerdown',e=>{if(!$('codep').contains(e.target)&&!e.target.
 /* a click on a line's number highlights that line */
 $('body').addEventListener('click',e=>{
   const t=e.target;if(!t.matches('.cg textarea')||locked)return;const i=+t.dataset.s,o=codeOpt(segs[i].lang),pre=t.previousElementSibling,c=pre.querySelector('.cl');if(!o.num||!c||t.selectionStart!==t.selectionEnd||e.clientX>t.getBoundingClientRect().left+(parseFloat(getComputedStyle(c).paddingLeft)||0)-22)return;
-  const l=[...pre.children].find(x=>{const r=x.getBoundingClientRect();return e.clientY>=r.top&&e.clientY<r.bottom}),n=+l?.dataset.n;if(!n)return;const s=lineSet(o.mark);s.has(n)?s.delete(n):s.add(n);o.mark=setLines(s);codeSet(i,o);
+  const l=[...pre.children].find(x=>{const r=x.getBoundingClientRect();return e.clientY>=r.top&&e.clientY<r.bottom}),n=(+l?.dataset.n||0)-moved(segs[i]);if(!(n>0))return;const s=lineSet(o.mark);s.has(n)?s.delete(n):s.add(n);o.mark=setLines(s);codeSet(i,o);
 });
+
+/* ---------- code linked to a repository: the block keeps its own copy, and Codaro compares it with the file as it is now ---------- */
+const linkSeen=new WeakMap(), codeNow=new Map(), codeKey=(lang,v)=>{const l=linkOf(lang);return l?linkInfo(l)+'\0'+v:''}; // codeNow: block to what the last check found
+function linksIn(n){const c=linkSeen.get(n);if(c?.b===n.body)return c.l;const l=n.body.includes('repo=')?split(n.body).filter(x=>x.code&&linkOf(x.lang)):[];linkSeen.set(n,{b:n.body,l});return l}
+const foundFor=x=>codeNow.get(codeKey(x.lang,x.v)), STALE=/^(changed|gone|nofile)$/;
+const outdated=n=>linksIn(n).some(x=>STALE.test(foundFor(x)?.state));
+const moved=x=>{const l=linkOf(x?.lang),f=l&&foundFor(x);return f?.state==='ok'&&codeOpt(x.lang).from===l.from?f.from-l.from:0};
+function anHTML(lang,v,plain){
+  const l=linkOf(lang);if(!l)return'';const f=plain?null:codeNow.get(codeKey(lang,v)),s=f?.state,file=f?.file||l.file,a=s==='ok'?f.from:l.from,b=s==='ok'?f.to:l.to,at=`${esc(l.repo)} · <b>${esc(file)}:${a}${b>a?'–'+b:''}</b>${l.fn?` · ${esc(l.fn)}()`:''}`,tip=`${l.commit?`${l.loose?'Edited on top of commit':'Commit'} ${l.commit}`:'No commit'}`;
+  if(plain)return`<div class="an"><span class="loc">${svg('t-git-branch')}<span>${at}${l.commit?` · ${esc(l.commit)}`:''}</span></span></div>`;
+  const say={ok:'Up to date',changed:'Code changed',seen:'Changed, and reviewed',kept:'Old version, kept on purpose',gone:'Code not found',nofile:'File not found',norepo:'Repository not on this computer',error:'Couldn’t be checked'}[s]||'', go={changed:'See changes',seen:'See changes',gone:'Review',nofile:'Review',norepo:'Locate…'}[s];
+  return`<div class="an${STALE.test(s)?' warn':''}"><button type="button" class="loc" data-an="menu" aria-haspopup="menu" data-tip="${esc(tip)}">${svg('t-git-branch')}<span>${at}</span></button><span class="st">${s==='ok'?svg('tick'):STALE.test(s)?svg('alert'):''}${say}</span>${go?`<button type="button" class="see" data-an="${s==='norepo'?'locate':'see'}">${go}</button>`:''}</div>`;
+}
+/* checked when notes load or change, when the window comes to the front, and every 20 seconds while it is in view */
+let codeT=0,codeBusy=false,codeAgain=false;
+const codeSoon=(ms=400)=>{clearTimeout(codeT);codeT=setTimeout(codeCheck,ms)};
+async function codeCheck(){
+  if(codeBusy){codeAgain=true;return}const all=new Map();for(const n of notes.values())if(!n.trashed)for(const x of linksIn(n))all.set(codeKey(x.lang,x.v),x);
+  if(!all.size){if(codeNow.size){codeNow.clear();lists()}return}codeBusy=true;
+  try{
+    const ks=[...all.keys()],r=await host.ask('checkCode',ks.map(k=>{const x=all.get(k);return{...linkOf(x.lang),text:x.v}}));if('error'in r)throw 0;
+    let diff=codeNow.size!==ks.length;const next=new Map(ks.map((k,i)=>[k,r.ok[i]]));for(const[k,f]of next)if(JSON.stringify(f)!==JSON.stringify(codeNow.get(k)))diff=true;
+    codeNow.clear();for(const[k,f]of next)codeNow.set(k,f);if(diff)codeShow();
+  }catch{}finally{codeBusy=false;if(codeAgain){codeAgain=false;codeSoon()}}
+}
+function codeShow(){ // only the bars and numbers are drawn again, so typing isn't disturbed
+  lists();$('body').querySelectorAll('.snip').forEach(p=>{const x=segs[p.dataset.s],a=p.querySelector('.an'),h=x?.code?anHTML(x.lang,x.v,locked):'';if(!h||!a)return;const t=document.createElement('template');t.innerHTML=h;if(a.outerHTML!==t.content.firstChild.outerHTML){a.replaceWith(t.content.firstChild);paint(p)}});
+  if(mode==='read'&&notes.get(cur)&&linksIn(notes.get(cur)).length){const y=$('scroll').scrollTop;editor();$('scroll').scrollTop=y}if(duo&&notes.get(duo)&&linksIn(notes.get(duo)).length)duoDraw(true);
+}
+addEventListener('focus',()=>codeSoon(150));setInterval(()=>{if(!document.hidden)codeCheck()},20000);
+/* change the k-th linked block of a note; `f` gets its options and text, and returns the new text */
+function setLinked(id,k,was,f,msg){
+  const n=notes.get(id);if(!n||fixed(n))return;const parts=split(n.body),x=parts.filter(x=>x.code&&linkOf(x.lang))[k];if(!x||codeKey(x.lang,x.v)!==was){toast('That block changed meanwhile. Try again.');return}
+  const old=n.body,o=codeOpt(x.lang);x.v=f(o,x.v)??x.v;x.lang=codeInfo(o);n.body=join(parts);touch(n);if(n.id===cur)editor();lists();codeSoon(0);
+  if(msg)toast(msg,()=>{const y=notes.get(id);if(y){y.body=old;touch(y);draw();codeSoon(0)}});
+}
+const putLink=(o,r)=>{const by=r.from-o.from,n=r.to-r.from,l=o.link;if(o.mark)o.mark=!l||n!==l.to-l.from?'':setLines(new Set([...lineSet(o.mark)].map(v=>v+by).filter(v=>v>0)));o.num=true;o.from=r.from;o.link={repo:r.repo,file:r.file,from:r.from,to:r.to,commit:r.commit,loose:r.loose,fn:r.fn,seen:'',keep:false};return r.text};
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-an]');if(!b)return;const box=b.closest('#body,#view,#duob');if(!box)return;const id=box.id==='duob'?duo:cur,k=[...box.querySelectorAll('.an')].indexOf(b.closest('.an')),n=notes.get(id),x=n&&linksIn(n)[k];if(!x)return;
+  const l=linkOf(x.lang),f=foundFor(x),key=codeKey(x.lang,x.v),file=f?.file||l.file,line=f?.state==='ok'?f.from:l.from;
+  if(b.dataset.an==='locate')return addRepo(l.repo);if(b.dataset.an==='see')return codeDiff(id,k,x);
+  const r=b.getBoundingClientRect();menu([{t:'Copy file and line',i:'copy',go:async()=>{try{await navigator.clipboard.writeText(file+':'+line);toast('Copied '+file+':'+line)}catch{toast('Couldn’t copy. Try again.')}}},
+    ...(f&&!/^(norepo|nofile)$/.test(f.state)?[{t:'Show file in folder',i:'data',go:async()=>{const r=await host.ask('showCode',l.repo,file);if('error'in r)toast('That file isn’t there now')}}]:[]),...(f&&f.state!=='norepo'?[{t:'See changes',i:'hist',go:()=>codeDiff(id,k,x)}]:[]),null,
+    {t:'Choose the code again…',i:'searchcode',go:()=>linkCode({id,k,key,l:{...l,file}})},l.keep?{t:'Check for changes again',i:'refresh',go:()=>setLinked(id,k,key,o=>{o.link.keep=false})}:{t:'Keep this version',i:'pin',go:()=>setLinked(id,k,key,o=>{o.link.keep=true},'This version stays, without warnings')},
+    {t:'Unlink from repository',i:'x',go:()=>setLinked(id,k,key,o=>{o.link=null},'Unlinked. You can edit the code now')}],r.left,r.bottom+4,false,b);
+});
+/* ---- what changed ---- */
+const dLines=d=>{let h='',run=[];const out=()=>{const cut=run.length>9;(cut?run.slice(0,4):run).forEach(t=>h+=`<span data-k=" ">${esc(t)}\n</span>`);if(cut){h+=`<span class="gap" data-k="⋯">${run.length-8} lines without changes\n</span>`;run.slice(-4).forEach(t=>h+=`<span data-k=" ">${esc(t)}\n</span>`)}run=[]};for(const x of d)if(x.k===' ')run.push(x.t);else{out();h+=`<span class="${x.k==='+'?'add':'del'}" data-k="${x.k==='+'?'+':'−'}">${esc(x.t)}\n</span>`}out();return`<pre>${h}</pre>`};
+let cd=null;
+async function codeDiff(id,k,x){
+  const l=linkOf(x.lang),key=codeKey(x.lang,x.v),me=cd={id,k,key,l};let r;$('cdh').textContent=l.file+(l.fn?' · '+l.fn+'()':'');$('cdp').textContent='Comparing…';$('cdd').innerHTML='';$('cdl').innerHTML='';for(const b of['cdkeep','cdseen','cdpick','cdup'])$(b).hidden=true;if(!$('cdiff').open)$('cdiff').showModal();
+  try{r=await host.ask('codeChanges',{...l,text:x.v});if('error'in r)throw 0;r=r.ok}catch{if(cd===me)$('cdp').textContent='The code couldn’t be read. Try again.';return}
+  if(cd!==me||!$('cdiff').open)return;me.r=r;const since=l.commit?`since commit ${l.commit.slice(0,10)}`:'since you linked it',s=r.state,mine=!fixed(notes.get(id));
+  $('cdp').textContent={ok:`This code hasn’t changed ${since}.`+(r.from!==l.from?` It is at line ${r.from} now.`:''),changed:`This code changed ${since}. Check that what you wrote about it is still true.`,seen:`This code changed ${since}, and you marked it as reviewed.`,gone:'This code isn’t in the file any more. Your note keeps the last version it had.',nofile:'This file was moved or deleted. Your note keeps the last version it had.',norepo:'This repository isn’t set up on this computer.'}[s]||'The code couldn’t be read.';
+  $('cdd').innerHTML=dLines(r.diff||x.v.split('\n').map(t=>({k:s==='ok'?' ':'-',t})));
+  $('cdl').innerHTML=(r.commits.length?`<p>${r.exact?'Commits that changed these lines':'Commits that changed this file'}</p>`+r.commits.map(c=>`<div><code>${esc(c.h)}</code><span>${esc(c.subj)}</span><small>${esc(c.who)}, ${esc(c.when)}</small></div>`).join(''):'')+(r.dirty?'<p>The file also has changes that aren’t committed yet.</p>':'');
+  if(!mine)return;$('cdkeep').hidden=l.keep||s==='ok';$('cdseen').hidden=s!=='changed';$('cdup').hidden=!/^(changed|seen)$/.test(s);$('cdpick').hidden=!/^(gone|nofile)$/.test(s);($('cdup').hidden?$('cdx'):$('cdup')).focus();
+}
+$('cdx').onclick=()=>$('cdiff').close();$('cdiff').onclose=()=>{cd=null};$('cdiff').onclick=e=>{if(e.target===$('cdiff'))$('cdiff').close()};
+$('cdkeep').onclick=()=>{const c=cd;$('cdiff').close();setLinked(c.id,c.k,c.key,o=>{o.link.keep=true},'This version stays, without warnings')};
+$('cdseen').onclick=()=>{const c=cd;$('cdiff').close();setLinked(c.id,c.k,c.key,o=>{o.link.seen=c.r.id},'Marked as reviewed')};
+$('cdpick').onclick=()=>{const c=cd;$('cdiff').close();linkCode({id:c.id,k:c.k,key:c.key,l:c.l})};
+$('cdup').onclick=async()=>{const c=cd,r=await host.ask('linkCode',c.l.repo,c.r.file||c.l.file,c.r.from,c.r.to);if('error'in r){toast('The code couldn’t be read. Try again.');return}$('cdiff').close();setLinked(c.id,c.k,c.key,o=>putLink(o,r.ok),'Snippet updated')};
+/* ---- repositories on this computer ---- */
+let repos=[];
+async function loadRepos(){const r=await host.ask('repos');repos=r.ok||[];if($('settings').open)drawSettings()}
+async function addRepo(name){const r=await host.ask('addRepo',name||'');if('error'in r){toast(r.code==='norepo'?'That folder isn’t in a Git repository. Choose one that is.':'That folder can’t be used');return''}await loadRepos();if(r.ok)codeSoon(0);return r.ok}
+async function dropRepo(name){await host.ask('dropRepo',name);await loadRepos();codeSoon(0);toast(`${name} was removed. The repository itself wasn’t touched.`)}
+/* ---- choosing code: a file, then a function or some lines ---- */
+const CL=20;let clR='',clTo=null,clF=null,clA=0,clB=0,clS=0,clHits=[],clAsk=0,clDrag=false;
+async function linkCode(to,at=caret()){
+  const n=notes.get(to?.id||cur);if(!n||fixed(n))return;if(!to&&mode==='read')setMode('write');clTo=to||{id:cur,at};await loadRepos();
+  let last='';try{last=localStorage.getItem('notes-repo')||''}catch{}clR=[to?.l.repo,last,repos[0]?.name].find(r=>repos.some(x=>x.name===r&&x.ok))||'';
+  $('codel').showModal();clFile(null);if(to&&clR===to.l.repo)await clOpen(to.l.file,to.l);else $('clq').focus();
+}
+function clFile(f){clF=f;clA=clB=0;clS=0;$('clback').hidden=!f;$('clname').textContent=f?f.file:'';$('clq').value='';$('clq').placeholder=f?'Find a function…':'Find a file…';$('clq').setAttribute('aria-label',f?'Find a function':'Find a file');$('clrepo').innerHTML=`<span>${esc(clR||'No repository yet')}</span>${svg('down')}`;$('clv').scrollTop=$('clv').scrollLeft=0;clDraw();clList()}
+async function clList(){
+  const q=$('clq').value.trim(),me=++clAsk;clS=0;
+  if(!clR){clHits=[];$('cll').innerHTML='<p>Add the folder of a Git repository on this computer. Codaro only reads it.<br><button type="button" class="btn" data-addrepo>Add a repository…</button></p>';return}
+  if(clF)clHits=clF.fns.filter(f=>f.name.toLowerCase().includes(q.toLowerCase())).slice(0,400).map(f=>({b:f.name+'()',s:f.to>f.from?`Lines ${f.from}–${f.to}`:'Line '+f.from,go:()=>clPick(f.from,f.to)}));
+  else{const r=await host.ask('findCode',clR,q);if(me!==clAsk||clF)return;if('error'in r){$('cll').innerHTML='<p>The repository’s folder couldn’t be read.</p>';clHits=[];return}clHits=r.ok.files.map(f=>({b:f.slice(f.lastIndexOf('/')+1),s:f.includes('/')?f.slice(0,f.lastIndexOf('/')):'',go:()=>clOpen(f)}))}
+  $('cll').innerHTML=clHits.map((h,i)=>`<button type="button" role="option" data-i="${i}" aria-selected="${i===0}"><b>${esc(h.b)}</b>${h.s?`<small>${esc(h.s)}</small>`:''}</button>`).join('')||`<p>${clF?(q?'No function with that name. You can still choose lines.':'No functions were found in this file. Choose the lines instead.'):'No file with that name.'}</p>`;$('cll').scrollTop=0;
+}
+async function clOpen(file,at){
+  const r=await host.ask('viewCode',clR,file);if('error'in r){toast({large:'That file is too large to link',binary:'That isn’t a text file'}[r.code]||'That file couldn’t be read');return}
+  const f=r.ok;f.L=f.text.split('\n');f.lang=(f.file.match(/\.([\w+]+)$/)||[])[1]?.toLowerCase()||'';if(!langOf(f.lang))f.lang='';clFile(f);
+  if(at){const x=f.fns.find(z=>z.name===at.fn);x?clPick(x.from,x.to):clPick(Math.min(at.from,f.L.length),Math.min(at.to||at.from,f.L.length))}$('clq').focus();
+}
+function clPick(a,b,quiet){clA=Math.max(1,Math.min(a,clF.L.length));clB=Math.max(1,Math.min(b,clF.L.length));if(!quiet){const v=$('clv'),lo=(Math.min(clA,clB)-1)*CL;if(lo<v.scrollTop||lo+CL>v.scrollTop+v.clientHeight-CL)v.scrollTop=Math.max(0,lo-60)}clDraw()}
+function clDraw(){
+  const v=$('clv'),h=$('clh');if(!clF){h.style.height='auto';h.innerHTML=`<p class="none">${clR?'Choose a file on the left.':'Your notes can point at real code, and tell you when it changes.'}</p>`;$('clsay').textContent='';$('clgo').disabled=true;return}
+  const n=clF.L.length,from=Math.max(0,Math.floor(v.scrollTop/CL)-20),to=Math.min(n,from+Math.ceil((v.clientHeight||600)/CL)+40),lo=Math.min(clA,clB),hi=Math.max(clA,clB),open=[];
+  h.style.height=n*CL+12+'px';const c=hl2(clF.L.slice(from,to).join('\n'),clF.lang).split('\n').map((l,i)=>{const pre=open.join('');for(const m of l.matchAll(/<(\/?)span[^>]*>/g))m[1]?open.pop():open.push(m[0]);const k=from+i+1;return`<span class="l${lo&&k>=lo&&k<=hi?' on':''}" data-n="${k}">${pre}${l}${'</span>'.repeat(open.length)}</span>`}).join('');
+  h.innerHTML=`<pre style="top:${from*CL}px">${c}</pre>`;
+  const fn=lo?clF.fns.filter(f=>f.from<=lo&&f.to>=hi).sort((a,b)=>(a.to-a.from)-(b.to-b.from))[0]:null;$('clgo').disabled=!lo;$('clsay').textContent=lo?`${lo===hi?'Line '+lo:`Lines ${lo}–${hi}`}${fn?` in ${fn.name}()`:''}`:'Choose a function, or drag over the lines you want';
+}
+const clAt=y=>Math.max(1,Math.min(clF.L.length,Math.floor((y-$('clv').getBoundingClientRect().top+$('clv').scrollTop)/CL)+1));
+$('clv').onscroll=()=>{if(clF)clDraw()};
+$('clv').onpointerdown=e=>{const v=$('clv'),r=v.getBoundingClientRect();if(!clF||e.button||e.clientX>r.left+v.clientWidth||e.clientY>r.top+v.clientHeight)return;clDrag=true;v.setPointerCapture(e.pointerId);const k=clAt(e.clientY);clPick(e.shiftKey&&clA?clA:k,k,true)};
+$('clv').onpointermove=e=>{if(!clDrag)return;const v=$('clv'),r=v.getBoundingClientRect();if(e.clientY<r.top+10)v.scrollTop-=CL*2;else if(e.clientY>r.bottom-10)v.scrollTop+=CL*2;const k=clAt(e.clientY);if(k!==clB)clPick(clA,k,true)};
+$('clv').onpointerup=$('clv').onpointercancel=()=>{clDrag=false};
+$('clv').onkeydown=e=>{if(!clF)return;const d={ArrowDown:1,ArrowUp:-1,PageDown:20,PageUp:-20}[e.key];if(d){e.preventDefault();const k=(clB||0)+d;clPick(e.shiftKey&&clA?clA:k,k,true);const v=$('clv'),y=(clB-1)*CL;if(y<v.scrollTop)v.scrollTop=y;else if(y+CL*2>v.scrollTop+v.clientHeight)v.scrollTop=y+CL*2-v.clientHeight}else if(e.key==='Enter'&&clA){e.preventDefault();$('clgo').click()}};
+$('clq').oninput=()=>clList();
+$('clq').onkeydown=e=>{const d={ArrowDown:1,ArrowUp:-1}[e.key];if(d&&clHits.length){e.preventDefault();clS=(clS+d+clHits.length)%clHits.length;[...$('cll').children].forEach((b,i)=>{b.setAttribute('aria-selected',i===clS);if(i===clS)b.scrollIntoView({block:'nearest'})});if(clF)clHits[clS].go()}else if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(clF&&(!$('clq').value.trim()||clHits[clS]&&clA&&$('clsay').textContent.includes(clHits[clS].b)))$('clgo').click();else clHits[clS]?.go()}else if(e.key==='Backspace'&&!$('clq').value&&clF){e.preventDefault();clFile(null)}};
+$('cll').onclick=async e=>{if(e.target.closest('[data-addrepo]'))return clAdd();const b=e.target.closest('[data-i]');if(!b)return;clS=+b.dataset.i;[...$('cll').children].forEach((x,i)=>x.setAttribute('aria-selected',i===clS));clHits[clS].go()};
+const clAdd=async()=>{const r=await addRepo();if(r&&$('codel').open)clSwitch(r)}, clSwitch=r=>{clR=r;try{localStorage.setItem('notes-repo',r)}catch{}clFile(null);$('clq').focus()};
+$('clrepo').onclick=()=>{const r=$('clrepo').getBoundingClientRect();menu([...repos.filter(x=>x.ok).map(x=>({t:x.name,on:x.name===clR,go:()=>clSwitch(x.name)})),{t:'Add a repository…',i:'plus',go:clAdd}],r.left,r.bottom+4,false,$('clrepo'))};
+$('clback').onclick=()=>{clFile(null);$('clq').focus()};$('clx').onclick=()=>$('codel').close();$('codel').onclose=()=>{closeMenu();document.body.append($('menu'));clF=null;clHits=[]};
+$('clgo').onclick=async()=>{
+  if(!clF||!clA)return;const to=clTo,lang=clF.lang,r=await host.ask('linkCode',clR,clF.file,Math.min(clA,clB),Math.max(clA,clB));if('error'in r){toast(r.code==='long'?r.error:'That code couldn’t be linked. '+r.error);return}
+  try{localStorage.setItem('notes-repo',clR)}catch{}$('codel').close();
+  if(to.key){setLinked(to.id,to.k,to.key,o=>putLink(o,r.ok),'Linked code changed');return}
+  if(cur!==to.id||locked)return;const o={word:lang||'text',num:true,from:r.ok.from,mark:'',diff:false,own:false,rest:'',link:null},t=to.at&&area(to.at.s)||act(),e=to.at?.b??t.selectionEnd;putLink(o,r.ok);last=t;if(!t.closest('.snip,.tbl,.mth'))t.setSelectionRange(e,e);const i=addBlock({code:true,lang:codeInfo(o),v:r.ok.text},true);at(i+1,0);codeSoon(0);
+};
+/* ---------- the same note changed in another program, or left half merged by Git ---------- */
+let od=null;
+async function askOutside(id){
+  if(asking.has(id))return;asking.add(id);failed=false;status();const n=notes.get(id);let r=null;try{r=(await host.ask('outside',id,n.body)).ok}catch{}
+  if(!asking.has(id))return;if(!r){asking.delete(id);how.set(id,'mine');save(id);return} // the file is gone, so there is only this text
+  if(od){setTimeout(()=>{asking.delete(id);save(id)},1500);return}od={id,o:r.note};$('odh').textContent=`“${name(n)}” changed outside Codaro`;$('odd').innerHTML=dLines(r.diff);closeMenu();$('outd').showModal();$('odmine').focus();
+}
+$('outd').oncancel=e=>e.preventDefault();$('outd').onclose=()=>{od=null};
+const odEnd=async f=>{const c=od,n=c&&notes.get(c.id);if(!n)return $('outd').close();$('outd').close();await f(c,n);asking.delete(c.id);if(dirty.has(c.id))save(c.id);else{failed=false;status()}};
+$('odmine').onclick=()=>odEnd(async(c,n)=>{await addVersion(c.id,{title:c.o.title,body:c.o.body,tags:c.o.tags,at:c.o.updated}).catch(()=>{});how.set(c.id,'mine');dirty.add(c.id);void n});
+$('odboth').onclick=()=>odEnd(async c=>{how.set(c.id,'both');dirty.add(c.id);toast('The file’s version is beside this note now')});
+$('odtheirs').onclick=()=>odEnd(async(c,n)=>{await addVersion(c.id,{title:n.title,body:n.body,tags:n.tags,at:n.updated}).catch(()=>{});dirty.delete(c.id);const x=clean(c.id,c.o);notes.set(c.id,x);keepStored(x);draw();codeSoon()});
+for(const[b,side]of[['cours','ours'],['ctheirs','theirs'],['cboth','both']])$(b).onclick=async()=>{const r=await host.ask('settle',cur,side);toast('error'in r?'That couldn’t be saved. Try again.':'Conflict settled. Run git add on this note to finish in Git')};
+/* ---- the notes folder in Git ---- */
+let gitI=null;
+async function gitLook(){const r=await host.ask('gitInfo').catch(()=>({}));gitI=r.ok||null;if($('settings').open)drawSettings()}
+const gitText=()=>!gitI?'Looking at your notes folder…':!gitI.on?(gitI.can?'Your notes are plain Markdown files. Set up Git here to keep their history yourself':'Your notes are plain Markdown files. Git isn’t installed on this computer'):`In a Git repository${gitI.branch?', on '+esc(gitI.branch):''}. ${gitI.changed<0?'':gitI.changed===0?'Nothing to commit':gitI.changed===1?'1 file to commit':gitI.changed+' files to commit'}${gitI.clash?`. ${gitI.clash===1?'1 note has':gitI.clash+' notes have'} a merge conflict`:''}`;
 
 /* ---------- tasks: every checkbox from every note ---------- */
 const full=v=>v==='cal'||v==='graph'||v==='tasks';
@@ -2413,7 +2558,7 @@ function tasksOf(n){
 }
 const openTasks=()=>live().reduce((s,n)=>s+tasksOf(n).filter(t=>!t.done).length,0);
 let tOrder=null,tKeep=new Set(),tTag='',tDone=false;
-function tick(n,i,on){const L=n.body.split('\n');if(!/\[[ xX]\]/.test(L[i]||''))return;L[i]=L[i].replace(/\[[ xX]\]/,on?'[x]':'[ ]');n.body=L.join('\n');touch(n);if(n.id===cur)editor();lists()}
+function tick(n,i,on){if(n.clash){toast('Settle the merge conflict in this note first');lists();return}const L=n.body.split('\n');if(!/\[[ xX]\]/.test(L[i]||''))return;L[i]=L[i].replace(/\[[ xX]\]/,on?'[x]':'[ ]');n.body=L.join('\n');touch(n);if(n.id===cur)editor();lists()}
 function taskMode(){
   const on=view==='tasks';document.querySelector('.panel').classList.toggle('taskmode',on);$('tasksv').hidden=!on;if(!on){tOrder=null;tKeep.clear();return}
   const x=tTag&&tree().get('tag:'+tTag);if(tTag&&!x)tTag='';const inTag=n=>!x||n.tags.some(g=>x.g.has(g)),today=iso(new Date()),box=$('tlist'),top=box.scrollTop,f=box.contains(document.activeElement)?document.activeElement:null,fk=f&&(f.dataset.k?`[data-k="${CSS.escape(f.dataset.k)}"]`:null);
@@ -2500,12 +2645,12 @@ function sideBar(on=document.documentElement.dataset.side==='off'){const r=docum
 $('tside').onclick=()=>sideBar();try{if(localStorage.getItem('notes-side')==='off')document.documentElement.dataset.side='off'}catch{}
 for(const[id,w]of[['lx','close'],['lm','minimize'],['lz','maximize']])$(id).onclick=()=>host.call(w).catch(()=>{});
 addEventListener('mouseup',e=>{if(e.button===3||e.button===4){e.preventDefault();nav(e.button===3?-1:1)}});
-addEventListener('keydown',e=>{if($('settings').open||$('pal').open||$('ask').open||$('lib').open||$('hist').open||$('pdfd').open)return;const back=mac?e.metaKey&&e.key==='[':e.altKey&&e.key==='ArrowLeft',fwd=mac?e.metaKey&&e.key===']':e.altKey&&e.key==='ArrowRight';if(back||fwd){e.preventDefault();nav(back?-1:1)}else if(e.key==='['&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing()){e.preventDefault();sideBar()}});
+addEventListener('keydown',e=>{if($('settings').open||$('pal').open||$('ask').open||$('lib').open||$('hist').open||$('pdfd').open||$('codel').open||$('cdiff').open||$('outd').open)return;const back=mac?e.metaKey&&e.key==='[':e.altKey&&e.key==='ArrowLeft',fwd=mac?e.metaKey&&e.key===']':e.altKey&&e.key==='ArrowRight';if(back||fwd){e.preventDefault();nav(back?-1:1)}else if(e.key==='['&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing()){e.preventDefault();sideBar()}});
 host.on('window',w=>{const r=document.documentElement.dataset;w.focused?delete r.blur:r.blur='';w.full?r.full='':delete r.full;$('lz').setAttribute('aria-label',w.maximized?'Restore':'Maximize')});
 host.on('controls',v=>{document.documentElement.dataset.ctl=v});
 host.on('new-note',()=>{if(ready)create()});host.on('open-note',id=>{if(notes.has(id))show1(id)});
 /* before the window closes or reloads: write what is left, then answer */
-host.on('flush',async()=>{const end=Date.now()+3500;try{followName();leave();flush();while((dirty.size||saving.size||ndirty.size||nsaving.size)&&!failed&&Date.now()<end)await new Promise(r=>setTimeout(r,25))}catch{}host.flushed()});
+host.on('flush',async()=>{const end=Date.now()+3500;try{leaving=true;for(const id of asking)how.set(id,'both');asking.clear();$('outd').close();followName();leave();flush();while((dirty.size||saving.size||ndirty.size||nsaving.size)&&!failed&&Date.now()<end)await new Promise(r=>setTimeout(r,25))}catch{}leaving=false;host.flushed()});
 /* right click in text */
 host.on('context',c=>{
   if(!c.edit&&!c.text||!$('menu').hidden)return;const el=document.activeElement,s=getSelection(),rg=s.rangeCount?s.getRangeAt(0).cloneRange():null,a=el&&'selectionStart'in el?(()=>{try{return[el.selectionStart,el.selectionEnd]}catch{}})():null;
@@ -2530,7 +2675,7 @@ async function start(d){
     ncol=db.collection('data/users/'+id+'/lists/tree');
     vcol=db.collection('data/users/'+id+'/lists/versions');
     ncol.onSnapshot(incomingNodes,()=>{});
-    col.onSnapshot(s=>{if(!s.metadata.fromCache)clearTimeout(t);const first=!ready;ready=true;incoming(s);if(first){editor();flush()}if(!s.metadata.fromCache){sweep();if(first)ring()}},
+    col.onSnapshot(s=>{if(!s.metadata.fromCache)clearTimeout(t);const first=!ready;ready=true;incoming(s);if(first){editor();flush();loadRepos()}codeSoon();if(!s.metadata.fromCache){sweep();if(first)ring()}},
       ()=>{clearTimeout(t);loaded=true;slow=true;draw();toast('Your notes couldn’t be read. Check the notes folder, then open Codaro again.')});
   }catch{clearTimeout(t);col=ncol=vcol=null;useLocal()}
 }
