@@ -24,8 +24,10 @@ const alertIcon=(c,i,t)=>`<i class="due ${c}" role="img" aria-label="${t}" data-
 const fixed=n=>n.trashed||!!n.clash; // can be read, not changed
 /* body without table rules, pipes, image lines and code fences: for titles, previews and the word count */
 const bare=b=>b.replace(/^```mermaid\n[\s\S]*?^```$/gmi,'').replace(/^\s*\$\$[ \t]*\n[\s\S]*?^\s*\$\$[ \t]*$/gm,'').replace(/^\s*\$\$.*\$\$\s*$/gm,'').replace(/^<!-- totals: .*$/gm,'').replace(/^```chart\n[^`]*^```$/gm,'').replace(/^(`{3,}|!\[[^\]]*\]\(asset:).*$/gm,'').replace(/^[ \t]*\|[ \t:|-]+\|[ \t]*$/gm,'').replace(/^[ \t]*\|.*\|[ \t]*$/gm,l=>l.replace(/(?<!\\)\|/g,' ').replace(/<br>/g,' ').replace(/\\\|/g,'|').trim());
+/* the start of a note is enough for its name and the line under it */
+const head1=b=>b.length>5e4?b.slice(0,5e4):b;
 const isEmpty=n=>!n.title.trim()&&!n.body.trim()&&!n.tags.length&&!n.due;
-const name=n=>n.title.trim()||bare(n.body).trim().split('\n')[0].replace(/^[#>\-*\s]+(\[[ x]\]\s*)?/i,'').slice(0,80)||'Untitled';
+const name=n=>n.title.trim()||bare(head1(n.body)).trim().split('\n')[0].replace(/^[#>\-*\s]+(\[[ x]\]\s*)?/i,'').slice(0,80)||'Untitled';
 const plain=n=>{const t=bare(n.body).replace(/^\s*(#{1,6}|>|[-*]( \[[ xX]\])?|\d+\.)\s+/gm,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/\[\[(?:[^\[\]\n|]*\|)?([^\[\]\n]+)\]\]/g,'$1').replace(/[*`~]/g,'').replace(/\s+/g,' ').trim();return n.title.trim()?t:t.slice(name(n).length).trim()};
 const ago=t=>{const s=(Date.now()-t)/1000;if(s<60)return'Just now';if(s<3600)return Math.floor(s/60)+'m ago';if(s<86400)return Math.floor(s/3600)+'h ago';if(s<604800)return Math.floor(s/86400)+'d ago';const d=new Date(t);return d.toLocaleDateString('en',{month:'short',day:'numeric',...(d.getFullYear()!==new Date().getFullYear()&&{year:'numeric'})})};
 const DAY=864e5, KEEP=7*DAY, expired=n=>n.trashed&&n.trashedAt>0&&Date.now()-n.trashedAt>=KEEP;
@@ -134,7 +136,7 @@ function rows(){
   const bin=view==='trash';calMode();graphMode();taskMode();duoDraw();navSeen();
   $('viewname').textContent={all:'All notes',pinned:'Pinned',tpl:'Templates',trash:'Trash',stale:'Code to review'}[view]||(isFind(view)?findOf(view)?.name:tree().get(view)?.name)||'';
   $('sort').hidden=bin||picking;$('libbar').hidden=view!=='tpl';$('nodemore').hidden=!isNode(view)&&!isFind(view);
-  $('rows').innerHTML=a.map(n=>`<li${picking?' class="tr"':''}>${picking?`<label><input type="checkbox" class="ck" data-pick="${esc(n.id)}" aria-label="Select ${esc(name(n))}"${picked.has(n.id)?' checked':''}></label>`:''}<button type="button" data-id="${esc(n.id)}" aria-current="${n.id===cur}"><b><span>${esc(name(n))}</span>${n.pinned&&!bin?svg('pin'):''}${n.clash?alertIcon('over','alert','Merge conflict'):!bin&&outdated(n)?alertIcon('soon','t-git-branch','Code changed'):''}</b><p>${esc(plain(n).slice(0,120))||'No text yet'}</p><small>${bin?leftText(n):n.due?`<span class="due ${dueState(n)}">${svg(n.kind==='event'?'clock':'flag')}${dueText(n)}</span>`:ago(n.updated)}${n.tags.slice(0,2).map(t=>`<span class="badge">${tagName(t)}</span>`).join('')}</small></button></li>`).join('')
+  $('rows').innerHTML=a.map(n=>`<li${picking?' class="tr"':''}>${picking?`<label><input type="checkbox" class="ck" data-pick="${esc(n.id)}" aria-label="Select ${esc(name(n))}"${picked.has(n.id)?' checked':''}></label>`:''}<button type="button" data-id="${esc(n.id)}" aria-current="${n.id===cur}"><b><span>${esc(name(n))}</span>${n.pinned&&!bin?svg('pin'):''}${n.clash?alertIcon('over','alert','Merge conflict'):!bin&&outdated(n)?alertIcon('soon','t-git-branch','Code changed'):''}</b><p>${esc(plain({title:n.title,body:head1(n.body)}).slice(0,120))||'No text yet'}</p><small>${bin?leftText(n):n.due?`<span class="due ${dueState(n)}">${svg(n.kind==='event'?'clock':'flag')}${dueText(n)}</span>`:ago(n.updated)}${n.tags.slice(0,2).map(t=>`<span class="badge">${tagName(t)}</span>`).join('')}</small></button></li>`).join('')
     ||`<li class="none">${!loaded?(slow?'Your notes can’t be reached yet. Still trying.':'Loading your notes…'):{all:'No notes yet',pinned:'Pin a note to keep it here',tpl:'No templates yet. Pick some from the library, press C to write one, or choose Save as template in a note’s menu<br>'+libBtn(),trash:'Trash is empty',stale:'Nothing to review. A note shows up here when code it links to changes'}[view]||(isFind(view)?'No notes match this search now':'Drag notes onto this tag to add them')}</li>`;
   $('rows').scrollTop=top;selbar();
   if(pk)[...$('rows').querySelectorAll('.ck')].find(b=>b.dataset.pick===pk)?.focus();
@@ -155,7 +157,8 @@ const grow=()=>{for(const e of[$('title')]){const s=$('scroll').scrollTop;e.styl
 function tags(n){
   $('tags').innerHTML=n.tags.map(t=>`<span class="badge">${tagName(t)}${fixed(n)?'':`<button type="button" data-untag="${esc(t)}" aria-label="Remove tag ${esc(t)}">${svg('x')}</button>`}</span>`).join('')+(fixed(n)?'':'<input id="tag" placeholder="Add tag" aria-label="Add tag" autocomplete="off" maxlength="40" role="combobox" aria-controls="sug" aria-expanded="false">');
 }
-function count(n){const w=(bare(n.body).match(/\S+/g)||[]).length;$('count').textContent=w+(w===1?' word':' words')}
+let countT=0,counted='';
+function count(n,now){clearTimeout(countT);if(!now&&n.id===counted&&n.body.length>2e5){countT=setTimeout(()=>{const x=notes.get(cur);if(x)count(x,true)},400);return}counted=n.id;const w=(bare(n.body).match(/\S+/g)||[]).length;$('count').textContent=w+(w===1?' word':' words')}
 function editor(){
   const n=notes.get(cur); if(!n)fClose(true);$('editor').hidden=!n; $('empty').hidden=!!n;
   document.body.classList.toggle('open',!!n);
@@ -208,11 +211,12 @@ function tableAt(L,i){
 const tableMD=x=>{
   const row=a=>'| '+a.map(c=>c.replace(/\|/g,'\\|').replace(/\n/g,'<br>')).join(' | ')+' |',even=x.w.every(v=>Math.abs(v-x.w[0])<.5);
   return[row(x.rows[0]),'| '+x.w.map((v,k)=>{const d='-'.repeat(even?3:Math.max(3,Math.round(v))),a=x.al[k];return a==='center'?`:${d}:`:a==='right'?d+':':d}).join(' | ')+' |',...x.rows.slice(1).map(row),...(x.tot?[row(totRow(x)),`<!-- totals: ${x.w.map((_,k)=>x.tot[k]||'none').join(', ')} -->`]:[])].join('\n')};
+const MAXCELLS=5000; // a table is one box per cell, so a larger one stays as text in Write. Preview still draws it
 function split(src){
   const L=src.split('\n'),out=[];let buf=[];
   const text=()=>{if(buf.length)out.push({v:buf.join('\n')});buf=[]};
   for(let i=0;i<L.length;i++){
-    const tb=tableAt(L,i);if(tb){text();out.push(tb.x);i=tb.next-1;continue}
+    const tb=tableAt(L,i);if(tb){if(tb.x.rows.length*tb.x.w.length>MAXCELLS)buf.push(...L.slice(i,tb.next));else{text();out.push(tb.x)}i=tb.next-1;continue}
     const g=L[i].match(IMG);if(g){text();out.push({img:true,alt:g[1],w:pct(g[2]),id:g[3]});continue}
     const q1=L[i].match(/^\s*\$\$(.*?)(\$\$)?\s*$/);if(q1){if(q1[2]&&q1[1].trim()){text();out.push({math:true,v:q1[1].trim()});continue}if(!q1[2]&&!q1[1].trim()){const e=L.findIndex((l,k)=>k>i&&/^\s*\$\$\s*$/.test(l));if(e>0){text();out.push({math:true,v:L.slice(i+1,e).join('\n')});i=e;continue}}}
     const m=L[i].match(FENCE);let j=-1;if(m){const e=closes(m[1]);j=L.findIndex((x,k)=>k>i&&e.test(x))}
@@ -244,7 +248,9 @@ const area=i=>$('body').querySelector(`:is(textarea,.txt)[data-s="${i}"]`);
 const act=()=>last?.isConnected?last:area(segs.length-1);
 const focusBody=()=>{const t=area(0);t?.focus({preventScroll:true});t?.setSelectionRange(0,0)};
 const at=(i,p)=>{if(p==null)while(i>0&&gone(i))i--;else if(!p)while(i<segs.length-1&&gone(i))i++;if(!p&&gone(i))return;const t=area(i);if(!t){if(segs[i]?.table)return cellAt(i,p==null?segs[i].rows.length-1:0,0);$('body').querySelector(`:is(.pic,.chart)[data-s="${i}"]`)?.focus();return}t.focus();const q=p==null?visEnd(t):p||visStart(t);t.setSelectionRange(q,q)};
-function changed(kind){const n=notes.get(cur);charts($('body'));totUp();n.body=bodyText=join(segs);snap(kind);touch(n);if(n.body.includes('repo='))codeSoon();count(n);drawOutline();lists();fDraw();tplRow()}
+/* everything around the text; in a very long note it waits for a short pause in the typing */
+let listT=0;const aside=()=>{drawOutline();lists();fDraw()};
+function changed(kind){const n=notes.get(cur);charts($('body'));totUp();n.body=bodyText=join(segs);snap(kind);touch(n);if(n.body.includes('repo='))codeSoon();count(n);clearTimeout(listT);if(n.body.length>2e5)listT=setTimeout(aside,400);else aside();tplRow()}
 function rebuild(parts){const n=notes.get(cur);n.body=join(parts);buildBody(n,parts);snap();touch(n);grow();count(n);drawOutline();lists();fDraw();tplRow()}
 $('body').addEventListener('focusin',e=>{if(e.target.matches('textarea,.txt,.cell'))last=e.target});
 /* single characters join into one undo step; anything bigger is a step of its own */
@@ -394,8 +400,8 @@ $('body').addEventListener('keydown',e=>{const g=e.target.closest('.cw'),k={Arro
 const sheet=v=>{const L=v.replace(/\r/g,'').replace(/\n+$/,'').split('\n').map(l=>l.split('\t'));return L[0].length>1&&L.every(r=>r.length===L[0].length)&&!L.some(r=>!r[0]&&r.length===2&&L.length===1)?L:null};
 $('body').addEventListener('paste',e=>{
   const t=e.target,v=e.clipboardData?.getData('text/plain')||'',g=v.includes('\t')&&!locked?sheet(v):null;if(!g)return;
-  if(t.matches('.cell')){e.preventDefault();const i=+t.closest('.tbl').dataset.s,[r,c]=rc(t);undoable('Cells pasted',()=>{const x=segs[i];while(x.w.length<c+g[0].length){const n=x.w.length;x.rows.forEach(a=>a.push(''));x.w=x.w.map(y=>y*n/(n+1));x.w.push(100/(n+1));x.al.push('left');x.tot?.push('')}while(x.rows.length<r+g.length)x.rows.push(x.w.map(()=>''));g.forEach((a,j)=>a.forEach((y,k)=>{x.rows[r+j][c+k]=y}));redraw(i,r,c)})}
-  else if(t.matches('.txt')&&g.length>1&&!g.some(r=>!r[0].trim()&&g[0][0]===r[0])){e.preventDefault();addTable(g)}
+  if(t.matches('.cell')){e.preventDefault();const i=+t.closest('.tbl').dataset.s,[r,c]=rc(t);if(Math.max(segs[i].rows.length,r+g.length)*Math.max(segs[i].w.length,c+g[0].length)>MAXCELLS){toast('That is too much for one table. Paste it outside the table to keep it as text');return}undoable('Cells pasted',()=>{const x=segs[i];while(x.w.length<c+g[0].length){const n=x.w.length;x.rows.forEach(a=>a.push(''));x.w=x.w.map(y=>y*n/(n+1));x.w.push(100/(n+1));x.al.push('left');x.tot?.push('')}while(x.rows.length<r+g.length)x.rows.push(x.w.map(()=>''));g.forEach((a,j)=>a.forEach((y,k)=>{x.rows[r+j][c+k]=y}));redraw(i,r,c)})}
+  else if(t.matches('.txt')&&g.length>1&&!g.some(r=>!r[0].trim()&&g[0][0]===r[0])){if(g.length*g[0].length>MAXCELLS){toast('Too large for a table, so it was pasted as text');return}e.preventDefault();addTable(g)}
 });
 
 /* ---------- dates ---------- */
@@ -538,21 +544,31 @@ function lineKind(l){ // p: the mark at the start of the line, k: classes
   if(m=l.match(/^>\s?/))return{p:m[0],k:'q',hid:true};
   return{p:'',k:/^\s*(-{3,}|\*{3,})\s*$/.test(l)?'hr':''};
 }
-const TOK=/(`[^`]+`)|(\[[^\]]+\]\(https?:\/\/[^\s)]+\))|(\*\*[^*]+\*\*)|(~~[^~]+~~)|(\*[^*\s][^*]*\*)|((?<!\S)https?:\/\/[^\s<]+)|(\[\[[^\[\]\n]+\]\])|((?<![\w$])\$(?=\S)[^$\n]*[^\s$]\$(?!\d))/;
-function spans(t,at){ // at: where t starts in its line
+/* bold and italics can hold each other, in either order: ***both***, **bold with *italics***, *italics with **bold***.
+   Underscores only count next to asterisks, as in **_both_**, so names like __init__ and file_name stay as typed. */
+const MATH=/(?<![\w$])\$(?=\S)[^$\n]*[^\s$]\$(?!\d)/, HID=new RegExp('`[^`]+`|'+MATH.source,'g');
+const TOK0='(`[^`]+`)|(\\[[^\\]]+\\]\\(https?:\\/\\/[^\\s)]+\\))|(\\*{3}(?=[^*\\s])[^*]+\\*{3}|(?<!\\w)___(?=[^_\\s])[^_]+___(?!\\w))|(\\*\\*(?=[^*]|\\*[^*\\s])[^*]*(?:\\*[^*\\s][^*]*\\*[^*]*)*\\*\\*|(?<!\\w)__\\*[^*\\s][^*]*\\*__(?!\\w))|(~~[^~]+~~)|(\\*(?:[^*\\s][^*]*|\\*\\*[^*]+\\*\\*[^*]*)(?:\\*\\*[^*]+\\*\\*[^*]*)*\\*|(?<!\\w)_\\*\\*[^*]+\\*\\*_(?!\\w)@)|((?<!\\S)https?:\\/\\/[^\\s<]+)|(\\[\\[[^\\[\\]\\n]+\\]\\])|('+MATH.source+')';
+const TOKS={'':new RegExp(TOK0.replace('@','')),b:new RegExp(TOK0.replace('@','|(?<!\\w)_(?=[^_\\s])[^_]+_(?!\\w)')),i:new RegExp(TOK0.replace('@','').replace('\\*__(?!\\w))','\\*__(?!\\w)|(?<!\\w)__(?=[^_\\s])[^_]+__(?!\\w))'))};
+/* the first piece of formatting in t; marks inside code and formulas don't count. in1: what t itself sits in, b or i */
+const token=(t,in1)=>{const m=t.replace(HID,x=>x.replace(/[*_~[\]]/g,'\0')).match(TOKS[in1]);if(!m)return null;const k=m.findIndex((x,i)=>i&&x!=null);return{k:['','code','link','both','bold','cut','ital','url','note','math'][k],x:t.slice(m.index,m.index+m[0].length),i:m.index}};
+/* one paragraph can be a whole book: it is drawn in parts, so only the parts on screen cost anything */
+const LONG=6000, parts=t=>{const a=[];while(t.length>LONG){let k=t.lastIndexOf(' ',LONG-1500)+1;if(k<LONG/2)k=LONG-1500;if(/[\ud800-\udbff]/.test(t[k-1]))k--;a.push(t.slice(0,k));t=t.slice(k)}a.push(t);return a};
+function spans(t,at,in1=''){ // at: where t starts in its line
+  if(t.length>LONG)return parts(t).map(p=>{const h=`<span class="lk">${spans(p,at,in1)}</span>`;at+=p.length;return h}).join('');
   let o='',m;
-  while(m=t.match(TOK)){
-    const x=m[0],a=at+m.index,b=a+x.length;o+=esc(t.slice(0,m.index));
+  while(m=token(t,in1)){
+    const x=m.x,a=at+m.i,b=a+x.length;o+=esc(t.slice(0,m.i));
     const box=(n,tag,inner)=>`<span class="tok" data-a="${a}" data-b="${b}"><span class="mk">${esc(x.slice(0,n))}</span>${tag(inner)}<span class="mk">${esc(x.slice(x.length-n))}</span></span>`;
-    if(m[1])o+=box(1,v=>`<span class="cd">${esc(v)}</span>`,x.slice(1,-1));
-    else if(m[2]){const k=x.indexOf(']('),u=x.slice(k+2,-1);o+=`<span class="tok" data-a="${a}" data-b="${b}"><span class="mk">[</span><a href="${esc(u)}" data-tip="${mac?'Command':'Ctrl'} click to open">${spans(x.slice(1,k),a+1)}</a><span class="mk">${esc(x.slice(k))}</span></span>`}
-    else if(m[3])o+=box(2,v=>`<strong>${spans(v,a+2)}</strong>`,x.slice(2,-2));
-    else if(m[4])o+=box(2,v=>`<s>${spans(v,a+2)}</s>`,x.slice(2,-2));
-    else if(m[5])o+=box(1,v=>`<em>${spans(v,a+1)}</em>`,x.slice(1,-1));
-    else if(m[7]){const v=x.slice(2,-2),p=v.lastIndexOf('|')+1;o+=`<span class="tok" data-a="${a}" data-b="${b}"><span class="mk">[[${esc(v.slice(0,p))}</span><a class="nl${linkTo(v)?'':' miss'}" data-nl="${esc(v)}"${linkTo(v)?'':' data-tip="No note with this name yet. Click to create it"'}>${esc(v.slice(p))}</a><span class="mk">]]</span></span>`}
-    else if(m[8]){const v=esc(x.slice(1,-1));o+=`<span class="tok mx" data-a="${a}" data-b="${b}"><span class="mk">$${v}$</span><span class="mxr" contenteditable="false" data-m="${v}"></span></span>`}
+    if(m.k==='code')o+=box(1,v=>`<span class="cd">${esc(v)}</span>`,x.slice(1,-1));
+    else if(m.k==='link'){const k=x.indexOf(']('),u=x.slice(k+2,-1);o+=`<span class="tok" data-a="${a}" data-b="${b}"><span class="mk">[</span><a href="${esc(u)}" data-tip="${mac?'Command':'Ctrl'} click to open">${spans(x.slice(1,k),a+1)}</a><span class="mk">${esc(x.slice(k))}</span></span>`}
+    else if(m.k==='both')o+=box(3,v=>`<strong><em>${spans(v,a+3)}</em></strong>`,x.slice(3,-3));
+    else if(m.k==='bold')o+=box(2,v=>`<strong>${spans(v,a+2,'b')}</strong>`,x.slice(2,-2));
+    else if(m.k==='cut')o+=box(2,v=>`<s>${spans(v,a+2,in1)}</s>`,x.slice(2,-2));
+    else if(m.k==='ital')o+=box(1,v=>`<em>${spans(v,a+1,'i')}</em>`,x.slice(1,-1));
+    else if(m.k==='note'){const v=x.slice(2,-2),p=v.lastIndexOf('|')+1;o+=`<span class="tok" data-a="${a}" data-b="${b}"><span class="mk">[[${esc(v.slice(0,p))}</span><a class="nl${linkTo(v)?'':' miss'}" data-nl="${esc(v)}"${linkTo(v)?'':' data-tip="No note with this name yet. Click to create it"'}>${esc(v.slice(p))}</a><span class="mk">]]</span></span>`}
+    else if(m.k==='math'){const v=esc(x.slice(1,-1));o+=`<span class="tok mx" data-a="${a}" data-b="${b}"><span class="mk">$${v}$</span><span class="mxr" contenteditable="false" data-m="${v}"></span></span>`}
     else o+=`<a href="${esc(x)}" data-tip="${mac?'Command':'Ctrl'} click to open">${esc(x)}</a>`;
-    t=t.slice(m.index+x.length);at=b;
+    t=t.slice(m.i+x.length);at=b;
   }
   return o+esc(t);
 }
@@ -562,37 +578,45 @@ function lineHTML(l){
 }
 function rich(el,cell){
   const lineKind=cell?()=>({p:'',k:''}):KIND,lineHTML=cell?l=>`<div class="ln">${l?spans(l,0):'<br>'}</div>`:LINE;
-  let val='',old=[],A=0,B=0,ro=false,comp=false;
+  let val='',old=[],src=[],lit=[],A=0,B=0,ro=false,comp=false;
+  /* where each line starts, so a place in a very long text is found without walking through all of it */
+  let ls=[0],lsOf='';const starts=()=>{if(lsOf!==val){lsOf=val;ls=[0];for(let i=val.indexOf('\n');i>=0;i=val.indexOf('\n',i+1))ls.push(i+1)}return ls};
+  const lineAt=p=>{const s=starts();let a=0,b=s.length-1;while(a<b){const m=(a+b+1)>>1;if(s[m]<=p)a=m;else b=m-1}return a};
+  const lineEnd=i=>i+1<starts().length?ls[i+1]-1:val.length;
   const rows=()=>val.split('\n');
   const draw=all=>{ // only lines that changed are replaced
-    const now=rows().map(lineHTML);if(all){el.innerHTML=now.join('')}else{
+    const L=rows(),n=L.length,m=src.length;let s=0,e=0;
+    if(!all){while(s<n&&s<m&&L[s]===src[s])s++;while(e<n-s&&e<m-s&&L[n-1-e]===src[m-1-e])e++}
+    const keep=i=>all||L[i].includes('[[')?null:i<s?old[i]:i>=n-e?old[i-n+m]:null,now=L.map((l,i)=>keep(i)??lineHTML(l));src=L;
+    if(!cell)el.classList.toggle('big',val.length>1e5||n>1500);
+    if(all){el.innerHTML=now.join('')}else{
       let p=0,q=0;while(p<now.length&&p<old.length&&now[p]===old[p])p++;while(q<now.length-p&&q<old.length-p&&now[now.length-1-q]===old[old.length-1-q])q++;
-      for(let i=old.length-q-1;i>=p;i--)el.children[i].remove();
+      for(let x=el.children[p],k=old.length-q-p;k>0;k--){const y=x.nextElementSibling;x.remove();x=y}
       const t=document.createElement('template');t.innerHTML=now.slice(p,now.length-q).join('');el.insertBefore(t.content,el.children[p]||null)}
     old=now;el.classList.toggle('empty',!val);if(!cell&&el.isConnected)foldAll();mathLive(el);
   };
   const offset=(node,o)=>{
-    if(node===el){let n=0;for(let i=0;i<Math.min(o,el.children.length);i++)n+=el.children[i].textContent.length+1;return Math.min(n,val.length)}
+    const s=starts(),same=el.children.length===s.length;if(node===el){if(same)return o<s.length?s[o]:val.length;let n=0;for(let i=0;i<Math.min(o,el.children.length);i++)n+=el.children[i].textContent.length+1;return Math.min(n,val.length)}
     let ln=node;while(ln&&ln.parentNode!==el)ln=ln.parentNode;if(!ln)return 0;
-    let n=0;for(let x=ln.previousSibling;x;x=x.previousSibling)n+=x.textContent.length+1;
+    let n=0;if(same){let k=0;for(let x=ln.previousSibling;x;x=x.previousSibling)k++;n=s[k]}else for(let x=ln.previousSibling;x;x=x.previousSibling)n+=x.textContent.length+1;
     const r=document.createRange();r.setStart(ln,0);r.setEnd(node,o);return n+r.toString().length;
   };
   const point=p=>{
-    let i=0,n=0;const L=rows();while(i<L.length-1&&n+L[i].length<p){n+=L[i].length+1;i++}
+    const i=lineAt(p),n=starts()[i];
     const ln=el.children[i];if(!ln)return[el,0];let k=p-n;const px=ln.querySelector(':scope>.px'),w=document.createTreeWalker(ln,4);let t,lastT=null;
-    if(px&&k>=px.textContent.length&&L[i].length===px.textContent.length)return[ln,1]; // nothing after the mark yet
+    if(px&&k>=px.textContent.length&&lineEnd(i)-n===px.textContent.length)return[ln,1]; // nothing after the mark yet
     while(t=w.nextNode()){const len=t.length;if(k<len||k===len&&!(px&&px.contains(t)))return[t,k];k-=len;lastT=t}
     return lastT?[lastT,lastT.length]:[ln,0];
   };
   const focused=()=>document.activeElement===el;
   const read=()=>{const g=getSelection();if(!g.rangeCount||!el.contains(g.anchorNode)||!el.contains(g.focusNode))return;const a=offset(g.anchorNode,g.anchorOffset),b=offset(g.focusNode,g.focusOffset);A=Math.min(a,b);B=Math.max(a,b)};
   const marks=()=>{
-    el.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));if(!focused()||ro)return;
-    let n=0;const L=rows();for(let i=0;i<L.length&&n<=B;i++){if(n+L[i].length>=A){const ln=el.children[i];ln.classList.add('on');for(const t of ln.querySelectorAll('.tok'))if(n+ +t.dataset.a<=B&&n+ +t.dataset.b>=A)t.classList.add('on')}n+=L[i].length+1}
+    lit.forEach(x=>x.classList.remove('on'));lit=[];if(!focused()||ro)return;const on=x=>{x.classList.add('on');lit.push(x)};
+    const s=starts();for(let i=lineAt(A),ln=el.children[i];ln&&i<s.length&&s[i]<=B;i++,ln=ln.nextElementSibling){on(ln);for(const t of ln.querySelectorAll('.tok'))if(s[i]+ +t.dataset.a<=B&&s[i]+ +t.dataset.b>=A)on(t)}
   };
-  const seen=()=>{if(cell||A!==B)return;const l=el.children[val.slice(0,A).split('\n').length-1];if(l?.classList.contains('fold'))unfold(l)};
+  const seen=()=>{if(cell||A!==B)return;const l=el.children[lineAt(A)];if(l?.classList.contains('fold'))unfold(l)};
   const place=()=>{marks();if(!focused())return;seen();const g=getSelection(),a=point(A),b=point(B);g.setBaseAndExtent(a[0],a[1],b[0],b[1])};
-  const show=()=>{const s=$('scroll').getBoundingClientRect(),r=el.caretRect(B);if(r.bottom>s.bottom-12)$('scroll').scrollTop+=r.bottom-s.bottom+40;else if(r.top<s.top+4)$('scroll').scrollTop-=s.top-r.top+40};
+  const show=again=>{if(!again&&el.classList.contains('big'))requestAnimationFrame(()=>focused()&&show(true));const s=$('scroll').getBoundingClientRect(),r=el.caretRect(B);if(r.bottom>s.bottom-12)$('scroll').scrollTop+=r.bottom-s.bottom+40;else if(r.top<s.top+4)$('scroll').scrollTop-=s.top-r.top+40};
   const tell=kind=>{const e=new Event('input',{bubbles:true});e.kind=kind;el.dispatchEvent(e)};
   Object.defineProperties(el,{
     value:{get:()=>val,set:v=>{val=v;A=Math.min(A,v.length);B=Math.min(B,v.length);draw(true);place()}},
@@ -604,7 +628,7 @@ function rich(el,cell){
   el.caretRect=p=>{const[n,o]=point(p),r=document.createRange();r.setStart(n,o);r.collapse(true);const q=r.getClientRects()[0];if(q&&q.height)return q;let ln=n;while(ln.parentNode&&ln.parentNode!==el&&ln!==el)ln=ln.parentNode;const b=ln.getBoundingClientRect(),x=ln.querySelector?.('.px:not(.hid)')?.getBoundingClientRect();return new DOMRect(x?x.right:b.left+(ln.classList?.contains('q')?17:0),b.top,0,b.height||24)};
   el.follow=()=>{ // the person moved the cursor
     if(comp)return;read();
-    if(A===B&&!ro){const ls=val.lastIndexOf('\n',A-1)+1,p=lineKind(val.slice(ls,(val+'\n').indexOf('\n',ls))).p.length;if(p&&A<ls+p){A=B=ls+p;place();return}}
+    if(A===B&&!ro){const i=lineAt(A),l=starts()[i],p=lineKind(val.slice(l,lineEnd(i))).p.length;if(p&&A<l+p){A=B=l+p;place();return}}
     marks();seen();
   };
   el.addEventListener('focus',()=>setTimeout(()=>{if(focused())el.follow()}));el.addEventListener('blur',marks);
@@ -621,7 +645,7 @@ function rich(el,cell){
     if(T.startsWith('delete')){
       if(a===b){
         if(/Backward$/.test(T)&&val[a-1]==='\n')a--;
-        else if(/Forward$/.test(T)&&val[b]==='\n')b+=1+lineKind(val.slice(b+1,(val+'\n').indexOf('\n',b+1))).p.length;
+        else if(/Forward$/.test(T)&&val[b]==='\n')b+=1+lineKind(val.slice(b+1,lineEnd(lineAt(b+1)))).p.length;
         else if(g){a=offset(g.startContainer,g.startOffset);b=offset(g.endContainer,g.endOffset)}
         const ls=val.lastIndexOf('\n',b-1)+1;if(/Backward$/.test(T)&&a<ls&&val[B-1]!=='\n')a=ls;
       }
@@ -653,7 +677,7 @@ function snap(kind='edit'){
   const n=notes.get(cur);if(!n)return;const h=story(n),x=h.a[h.i];if(x.title===n.title&&x.body===n.body)return;
   const now=Date.now(),z=selNow(),key=kind+(z?.s??'')+'/'+(z?.c??''),st={title:n.title,body:n.body,sel:z};
   if(kind==='type'&&h.k===key&&h.i>0&&h.i===h.a.length-1&&now-h.t<800&&now-h.t0<4000)h.a[h.i]=st; // one step per burst of typing
-  else{h.a.length=h.i+1;h.a.push(st);if(h.a.length>300)h.a.shift();h.i=h.a.length-1;h.t0=now}
+  else{h.a.length=h.i+1;h.a.push(st);let size=h.a.reduce((t,x)=>t+x.body.length,0);while(h.a.length>300||size>1e8&&h.a.length>5)size-=h.a.shift().body.length;h.i=h.a.length-1;h.t0=now}
   h.k=key;h.t=now;undoButtons();
 }
 function undoButtons(){const h=past.get(cur);$('fmt').querySelectorAll('[data-u]').forEach(b=>b.disabled=!h||(b.dataset.u<0?h.i<1:h.i>=h.a.length-1))}
@@ -671,11 +695,24 @@ addEventListener('keydown',e=>{
 },true);
 
 /* ---------- markdown (escapes first, then adds a fixed set of tags) ---------- */
-const inline=s=>s.split(/(`[^`]+`|(?<![\w$])\$(?=\S)[^$\n]*[^\s$]\$(?!\d))/).map(p=>/^\$.+\$$/.test(p)?`<span class="mxi" data-m="${esc(p.slice(1,-1))}">${esc(p)}</span>`:/^`[^`]+`$/.test(p)?`<code>${esc(p.slice(1,-1))}</code>`:esc(p)
-  .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>')
-  .replace(/\[\[([^\[\]\n]+)\]\]/g,(m,v)=>{const u=v.replace(/&(amp|lt|gt|quot|#39);/g,(_,k)=>({amp:'&',lt:'<',gt:'>',quot:'"','#39':"'"})[k]);return`<a class="nl${linkTo(u)?'':' miss'}" data-nl="${v}" role="link" tabindex="0">${esc(u.slice(u.lastIndexOf('|')+1))}</a>`})
-  .replace(/(^|\s)(https?:\/\/[^\s<]+)/g,'$1<a href="$2" target="_blank" rel="noopener">$2</a>')
-  .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*\s][^*]*)\*/g,'<em>$1</em>').replace(/~~([^~]+)~~/g,'<s>$1</s>')).join('');
+function inline(t,in1=''){ // the same rules as spans(), without the marks
+  if(typeof in1!=='string')in1='';if(t.length>LONG)return parts(t).map(p=>`<span class="lk">${inline(p,in1)}</span>`).join('');
+  let o='',m;
+  while(m=token(t,in1)){
+    const x=m.x;o+=esc(t.slice(0,m.i));
+    if(m.k==='code')o+=`<code>${esc(x.slice(1,-1))}</code>`;
+    else if(m.k==='link'){const k=x.indexOf('](');o+=`<a href="${esc(x.slice(k+2,-1))}" target="_blank" rel="noopener">${inline(x.slice(1,k))}</a>`}
+    else if(m.k==='both')o+=`<strong><em>${inline(x.slice(3,-3))}</em></strong>`;
+    else if(m.k==='bold')o+=`<strong>${inline(x.slice(2,-2),'b')}</strong>`;
+    else if(m.k==='cut')o+=`<s>${inline(x.slice(2,-2),in1)}</s>`;
+    else if(m.k==='ital')o+=`<em>${inline(x.slice(1,-1),'i')}</em>`;
+    else if(m.k==='note'){const v=x.slice(2,-2);o+=`<a class="nl${linkTo(v)?'':' miss'}" data-nl="${esc(v)}" role="link" tabindex="0">${esc(v.slice(v.lastIndexOf('|')+1))}</a>`}
+    else if(m.k==='math')o+=`<span class="mxi" data-m="${esc(x.slice(1,-1))}">${esc(x)}</span>`;
+    else o+=`<a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a>`;
+    t=t.slice(m.i+x.length);
+  }
+  return o+esc(t);
+}
 function md(src,locked){
   const L=src.split('\n'), out=[]; let i=0, m, tabl=null;mdCharts=[];
   const LI=/^(\s*)([-*]|\d+\.)\s+(.*)$/, special=/^(```|\s*\$\$|!\[[^\]]*\]\(asset:|#{1,3}\s|>|\s*([-*]|\d+\.)\s|\s*(-{3,}|\*{3,})\s*$)/;
@@ -1751,7 +1788,7 @@ function charts(root){
 }
 /* Markdown for Preview and Version history, with its charts */
 let mdCharts=[];
-function show(el,html){el._c=mdCharts;el.innerHTML=html;charts(el);mathAll(el)}
+function show(el,html){el.classList.toggle('big',html.length>2e5);el._c=mdCharts;el.innerHTML=html;charts(el);mathAll(el)}
 const tipHide=()=>{const t=$('ctip');if(!t.hidden)t.hidden=true;document.querySelectorAll('.cv .hv').forEach(g=>{if(g.firstChild)g.innerHTML=''});document.querySelectorAll('.donut li.on').forEach(l=>l.classList.remove('on'))};
 function chartTip(e){
   const f=e.target.closest?.('.cv');if(!f?._d){tipHide();return}const d=f._d;

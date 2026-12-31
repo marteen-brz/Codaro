@@ -6,7 +6,7 @@
 
 **Notes for programmers and engineers, kept as Markdown files on your computer.**
 
-![Version 0.2.4](https://img.shields.io/badge/version-0.2.4-5e6ad2)
+![Version 0.2.5](https://img.shields.io/badge/version-0.2.5-5e6ad2)
 ![Runs on Linux](https://img.shields.io/badge/runs_on-Linux-5e6ad2)
 [![License: GPL 3.0](https://img.shields.io/badge/license-GPL_3.0-5e6ad2)](LICENSE)
 
@@ -84,10 +84,10 @@ Download the file for your system from the [latest release](../../releases/lates
 
 | System | Most PCs (x86, 64-bit) | ARM (64-bit) |
 | --- | --- | --- |
-| Fedora | `Codaro-0.2.4-x86_64.rpm` | `Codaro-0.2.4-aarch64.rpm` |
-| Debian, Ubuntu, Mint | `Codaro-0.2.4-amd64.deb` | `Codaro-0.2.4-arm64.deb` |
-| Arch, Manjaro | `Codaro-0.2.4-x64.pacman` | `Codaro-0.2.4-aarch64.pacman` |
-| Other distros | `Codaro-0.2.4-x86_64.AppImage` | `Codaro-0.2.4-arm64.AppImage` |
+| Fedora | `Codaro-0.2.5-x86_64.rpm` | `Codaro-0.2.5-aarch64.rpm` |
+| Debian, Ubuntu, Mint | `Codaro-0.2.5-amd64.deb` | `Codaro-0.2.5-arm64.deb` |
+| Arch, Manjaro | `Codaro-0.2.5-x64.pacman` | `Codaro-0.2.5-aarch64.pacman` |
+| Other distros | `Codaro-0.2.5-x86_64.AppImage` | `Codaro-0.2.5-arm64.AppImage` |
 
 Not sure which column is yours? Run `uname -m`. `x86_64` is the first one and `aarch64` is the second. The commands below are for x86, so on ARM use the name from the second column.
 
@@ -95,7 +95,7 @@ Not sure which column is yours? Run `uname -m`. `x86_64` is the first one and `a
 <summary><b>Fedora</b></summary>
 
 ```sh
-sudo dnf install ./Codaro-0.2.4-x86_64.rpm
+sudo dnf install ./Codaro-0.2.5-x86_64.rpm
 ```
 
 </details>
@@ -104,7 +104,7 @@ sudo dnf install ./Codaro-0.2.4-x86_64.rpm
 <summary><b>Debian, Ubuntu, Mint</b></summary>
 
 ```sh
-sudo apt install ./Codaro-0.2.4-amd64.deb
+sudo apt install ./Codaro-0.2.5-amd64.deb
 ```
 
 </details>
@@ -113,7 +113,7 @@ sudo apt install ./Codaro-0.2.4-amd64.deb
 <summary><b>Arch, Manjaro</b></summary>
 
 ```sh
-sudo pacman -U ./Codaro-0.2.4-x64.pacman
+sudo pacman -U ./Codaro-0.2.5-x64.pacman
 ```
 
 </details>
@@ -124,14 +124,14 @@ sudo pacman -U ./Codaro-0.2.4-x64.pacman
 A single file that runs without being installed:
 
 ```sh
-chmod +x Codaro-0.2.4-x86_64.AppImage
-./Codaro-0.2.4-x86_64.AppImage
+chmod +x Codaro-0.2.5-x86_64.AppImage
+./Codaro-0.2.5-x86_64.AppImage
 ```
 
 If it says that FUSE is missing, run it this way:
 
 ```sh
-./Codaro-0.2.4-x86_64.AppImage --appimage-extract-and-run
+./Codaro-0.2.5-x86_64.AppImage --appimage-extract-and-run
 ```
 
 </details>
